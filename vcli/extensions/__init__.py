@@ -9,6 +9,8 @@ AI 运行时首次调用自动 pip install（可禁止），或 Docker build-arg
     # 纯算法（零依赖）
     from vcli.extensions.wordtiming import phrase_ranges
     from vcli.extensions.spatial_math import center_offset
+    from vcli.extensions.scene_selector import generate_scenes
+    from vcli.extensions.audio_beatmatch import detect_bpm, align_scenes_to_beats
 
     # AI 运行时（首次自动装 whisperx）
     from vcli.extensions.speech_ai import transcribe
@@ -21,4 +23,5 @@ AI 运行时首次调用自动 pip install（可禁止），或 Docker build-arg
 __all__ = [
     "wordtiming", "temporal_math", "spatial_math", "ffmpeg_filter_builder",
     "runtime", "speech_ai", "chromium_subs", "autocrop",
+    "scene_selector", "audio_beatmatch",
 ]
