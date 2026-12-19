@@ -69,6 +69,11 @@ video asr voice.mp3 --out subs.srt [--language zh] [--json]
 video analyze bgm.mp3 [--scenes 12] [--min-gap 0.34] [--quantile 0.62] [--json]  # 精确 BPM/DP 拍点/重音/段落
 video audio clip.mp4 [--out bgm.wav] [--sr 44100] [--channels 2] [--json]       # 抽音轨（wav/mp3/m4a）
 video beat bgm.mp3 [--scenes 12] [--threshold-db -35] [--json]   # BPM / 起音点 / N 幕建议时长
+video devices [--json]                                           # 列出采集设备并自动分类
+video record --mode screen --duration 10 --audio mic [--out rec.mp4] [--dry-run]
+video record --mode window --title "记事本" --duration 10 --audio none
+video record --mode region --region 100,100,640,360 --duration 10 --audio both --at 14:30
+video record --mode audio --duration 30 --audio mic --out voice.wav
 video select ./assets --count 8 --duration 30 --aspect 16:9 [--out scenes.json] [--json]
 video autocrop clip.mp4 --width 1080 --height 1920 [--json]      # 需 ultralytics
 video extensions [--json]                                        # 10 个扩展模块及可用状态
@@ -222,6 +227,33 @@ ASR：`VCLI_ASR_URL`，POST JSON
 响应 `{"srt": "..."}` 或 `{"segments": [{"start": 0.5, "end": 2.1, "text": "..."}]}`。
 
 鉴权：`VCLI_TTS_TOKEN` / `VCLI_ASR_TOKEN`（Bearer）。也可用 `--url` / `--token` 按次指定。
+
+## 录屏 / 录音 `video record`
+
+Windows 上走 **gdigrab（画面）+ dshow（声音）**，需要**带这些采集设备的本机 ffmpeg**（默认容器里没有桌面，录不了屏；`VCLI_FFMPEG` 可指向本机 ffmpeg.exe，`VCLI_FFPROBE` 同理）。
+
+```bash
+video devices                       # 列出视频/音频设备，并自动识别 系统声 / 麦克风
+video record --mode screen   --duration 10 --audio mic
+video record --mode window   --title "记事本" --duration 10
+video record --mode region   --region 100,100,640,360 --duration 10 --audio both
+video record --mode audio    --duration 30 --audio mic --out voice.wav
+video record --mode screen --at 14:30 --duration 60 --audio none   # 定时启动
+```
+
+- `--audio none|system|mic|both`：系统声（立体声混音 / Virtual Audio …）与麦克风；设备名自动识别，`--system` / `--mic` 可覆盖
+- `--size WxH` 缩放输出、`--fps` 帧率、`--duration` 定长、`--at HH:MM[:SS]` 定时启动（今天已过则明天）
+- `--out` 默认 `record.mp4`（`--mode audio` 为 `record.wav`）；wav/mp3 直接音频编码
+- `--encoder` 默认 libx264；本机 ffmpeg 的 libx264 不可用时 Windows 自动回退 `h264_mf`（部分定制构建如剪映自带 ffmpeg）
+- `--dry-run` 只打印 ffmpeg 命令不录；需要带 dshow 的 ffmpeg（普通的 Windows 构建通常都有）
+
+## 网络音频采集
+
+`video download <url> --audio-only` 自动分流：
+
+- **B 站**（bilibili.com / b23.tv / BV 号）：用 `bilic`（容器镜像内置 `vendor/bin/bilic-linux-x86_64`；也可 `VCLI_BILIC` 指定）。`--audio-only` → bilic `video download --audio-only`，输出 m4a
+- **其它站点**：用 `yt-dlp`（PATH，或 `python -m yt_dlp`）。`--audio-only` → `-f ba/b` 保留原格式不转码（避免本机缺 mp3 编码器失败）；需要 wav 再 `video audio`
+- 本机需要 `yt-dlp`（`pip install yt-dlp` 即可）；B 站的 bilic 只有 Linux 二进制，本机走 yt-dlp 或 `docker run` 里的 bilic
 
 ## 音频分析 `video analyze`
 

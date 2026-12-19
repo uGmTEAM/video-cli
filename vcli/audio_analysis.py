@@ -127,20 +127,18 @@ def autocorr_tempo(onset: list[float], fps: float,
     n = len(onset)
     if n < 200:
         return 120.0
-    # 降采样到 20ms 加速
-    step = 2 if fps > 60 else 1
-    o = onset[::step]
-    f2 = fps / step
-    m = len(o)
-    mean = sum(o) / m
-    x = [v - mean for v in o]
+    # 全分辨率（10ms）自相关：20ms 降采样下 lag 量化会让 128 BPM 被读成 125/130
+    x = onset
+    m = len(x)
+    mean = sum(x) / m
+    x = [v - mean for v in x]
     # 前缀平方和，避免长 lag 天然占优
     pref = [0.0] * (m + 1)
     for i, v in enumerate(x):
         pref[i + 1] = pref[i] + v * v
 
-    lag_min = max(2, int(60.0 / bpm_max * f2))
-    lag_max = min(m - 2, int(60.0 / bpm_min * f2))
+    lag_min = max(2, int(60.0 / bpm_max * fps))
+    lag_max = min(m - 2, int(60.0 / bpm_min * fps))
 
     def corr(lag: int) -> float:
         s = 0.0
@@ -151,17 +149,27 @@ def autocorr_tempo(onset: list[float], fps: float,
         return s / den
 
     scored = []
+    raw = {}
     for lag in range(lag_min, lag_max + 1):
         c = corr(lag)
+        raw[lag] = c
         c2 = corr(lag * 2) if lag * 2 <= lag_max else 0.0
-        bpm = 60.0 * f2 / lag
+        bpm = 60.0 * fps / lag
         prior = 1.25 if 90.0 <= bpm <= 160.0 else (0.85 if bpm < 80.0 else 1.0)
         scored.append(((c + 0.35 * c2) * prior, bpm, lag))
     scored.sort(reverse=True)
-    top_score, bpm, _ = scored[0]
+    top_score, bpm, best_lag = scored[0]
+
+    # 抛物线插值细化 lag（峰在相邻三点间）
+    c0, c1, c2 = raw.get(best_lag - 1), raw[best_lag], raw.get(best_lag + 1)
+    if c0 is not None and c2 is not None and (c0 - 2 * c1 + c2) != 0:
+        delta = 0.5 * (c0 - c2) / (c0 - 2 * c1 + c2)
+        if abs(delta) < 1.0:
+            bpm = 60.0 * fps / (best_lag + delta)
+
     # 半拍不自信时才提八度
     if bpm < 80.0 and bpm * 2.0 <= bpm_max:
-        dbl = [s for s in scored if abs(s[1] - bpm * 2.0) < 1.0]
+        dbl = [s for s in scored if abs(s[1] - bpm * 2.0) < 1.5]
         if dbl and dbl[0][0] > 0.75 * top_score:
             bpm = bpm * 2.0
     return bpm

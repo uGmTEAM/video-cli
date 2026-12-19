@@ -118,6 +118,23 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--sr", type=int, default=44100)
     au.add_argument("--channels", type=int, default=2)
 
+    rec = add("record", "录屏/录音（Windows：gdigrab + dshow，设备自动识别）")
+    rec.add_argument("--mode", choices=["screen", "window", "region", "audio"], default="screen")
+    rec.add_argument("--out")
+    rec.add_argument("--duration", type=float, default=30.0)
+    rec.add_argument("--fps", type=int, default=30)
+    rec.add_argument("--size", help="输出分辨率 WxH")
+    rec.add_argument("--title", help="窗口标题（mode=window）")
+    rec.add_argument("--region", help="x,y,w,h（mode=region）")
+    rec.add_argument("--audio", choices=["none", "system", "mic", "both"], default="none")
+    rec.add_argument("--mic", help="麦克风设备名（默认自动识别）")
+    rec.add_argument("--system", help="系统声设备名（默认自动识别）")
+    rec.add_argument("--at", help="定时启动 HH:MM[:SS]")
+    rec.add_argument("--encoder", default=None, help="视频编码器（默认 libx264；本机不可用时 Windows 自动回退 h264_mf）")
+    rec.add_argument("--crf", type=int, default=18)
+    rec.add_argument("--dry-run", action="store_true", help="只打印 ffmpeg 命令，不录")
+    add("devices", "列出可用采集设备（dshow 视频/音频，并自动分类）")
+
     add("extensions", "列出可选扩展模块与可用状态")
 
     demo = add("demo", "生成一条示例视频（无需素材）")
@@ -226,6 +243,16 @@ def dispatch(args) -> dict:
     if cmd == "audio":
         from . import audio_analysis as aa
         return aa.extract_audio(args.path, args.out, args.sr, args.channels)
+    if cmd == "record":
+        from . import capture
+        return capture.record(mode=args.mode, out=args.out, duration=args.duration,
+                              fps=args.fps, size=args.size, title=args.title,
+                              region=args.region, audio=args.audio, mic=args.mic,
+                              system=args.system, at=args.at, encoder=args.encoder,
+                              crf=args.crf, dry_run=args.dry_run)
+    if cmd == "devices":
+        from . import capture
+        return capture.devices()
     raise VcliError(Codes.BAD_INPUT, f"未知命令: {cmd}")
 
 
@@ -329,6 +356,19 @@ def _human(args, res: dict) -> None:
               f"重音 {len(res['accents'])}  段落 {len(res['sections'])}")
         if res.get("scene_durations"):
             print("场景建议时长: " + ", ".join(f"{d:.2f}" for d in res["scene_durations"]))
+        return
+    if cmd == "record":
+        print(shlex.join(res["cmd"]))
+        if res.get("dry_run"):
+            return
+        mb = res.get("size", 0) / 1024 / 1024
+        print(f"完成: {res['output']}  {mb:.2f}MB")
+        return
+    if cmd == "devices":
+        print("视频设备: " + (", ".join(res.get("video") or []) or "(无)"))
+        print("音频设备: " + (", ".join(res.get("audio") or []) or "(无)"))
+        pk = res.get("picked") or {}
+        print(f"自动识别: 系统声={pk.get('system')}  麦克风={pk.get('mic')}")
         return
     for key in ("output", "outdir"):
         if res.get(key):

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -120,26 +123,111 @@ def gif(src: str, out: str | None, start: float = 0.0, end: float | None = None,
             "start": start, "end": end, "fps": fps, "width": width}
 
 
-def download(url: str, outdir: str, quality: str = "1080", audio_only: bool = False) -> dict:
+_BILI_RE = re.compile(r"(?:BV[0-9A-Za-z]{10}|bv[0-9A-Za-z]{10}|av\d+|b23\.tv/[0-9A-Za-z]+)")
+
+
+def _is_bilibili(url: str) -> bool:
+    return "bilibili.com" in url or "b23.tv" in url or bool(_BILI_RE.fullmatch(str(url).strip()))
+
+
+def _bilic_bin() -> str | None:
+    """bilic 可执行文件：VCLI_BILIC → PATH 里的 bilic / bilic-linux-x86_64 → 常见安装位置。"""
+    names = [os.environ.get("VCLI_BILIC"), "bilic", "bilic-linux-x86_64",
+             "/usr/local/bin/bilic", "/opt/video-cli/bin/bilic"]
+    for name in names:
+        if not name:
+            continue
+        p = shutil.which(name) if not os.path.isabs(name) else name
+        if p and Path(p).exists():
+            return p
+    return None
+
+
+def _ytdlp_cmd() -> list[str] | None:
+    """yt-dlp 可执行文件，或 python -m yt_dlp（装在用户目录没进 PATH 时）。"""
     tool = shutil.which("yt-dlp")
-    if not tool:
-        raise VcliError(Codes.DEP_MISSING, "未安装 yt-dlp",
-                        hint="在容器内执行 `bash scripts/install.sh`，或 python3 -m pip install yt-dlp")
+    if tool:
+        return [tool]
+    import importlib.util
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-m", "yt_dlp"]
+    return None
+
+
+def _first_json(text: str) -> dict | None:
+    """从可能夹着日志的输出里抓最后一个 JSON 对象。"""
+    idx = text.find("{")
+    dec = json.JSONDecoder()
+    last = None
+    while idx >= 0:
+        try:
+            obj, end = dec.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                last = obj
+            idx = text.find("{", end)
+        except ValueError:
+            idx = text.find("{", idx + 1)
+    return last
+
+
+def _download_bilibili(bilic: str, url: str, out: Path, quality: str,
+                       audio_only: bool) -> dict:
+    cmd = [bilic, "video", "download", url, "-o", str(out), "--json", "--overwrite"]
+    if audio_only:
+        cmd += ["--audio-only"]
+    else:
+        cmd += ["-q", str(quality)]
+    stdout = run_cmd(cmd, timeout=1800, code=Codes.NETWORK, what="bilic")
+    data = _first_json(stdout) or {}
+    files = []
+    for f in data.get("files") or []:
+        p = f.get("output") or f.get("video") or f.get("audio")
+        if p and Path(p).exists():
+            files.append(str(p))
+    if not files:
+        raise VcliError(Codes.NETWORK, "bilic 未返回可用文件",
+                        details={"stdout": stdout[-800:]})
+    result = {"ok": True, "outdir": str(out), "files": files, "source": "bilic"}
+    try:
+        result.update(probe_file(files[-1]))
+    except VcliError:
+        pass
+    return result
+
+
+def download(url: str, outdir: str, quality: str = "1080", audio_only: bool = False) -> dict:
     out = Path(outdir).expanduser().resolve()
     out.mkdir(parents=True, exist_ok=True)
-    cmd = [tool, "-P", str(out), "-o", "%(title).120s.%(ext)s",
+
+    if _is_bilibili(url):
+        bilic = _bilic_bin()
+        if bilic:
+            return _download_bilibili(bilic, url, out, quality, audio_only)
+
+    yt = _ytdlp_cmd()
+    if not yt:
+        raise VcliError(Codes.DEP_MISSING, "未安装 yt-dlp（B 站链接可改用 bilic）",
+                        hint="pip install yt-dlp；B 站专用可装 bilic 并设 VCLI_BILIC")
+    cmd = [*yt, "-P", str(out), "-o", "%(title).120s.%(ext)s",
            "--no-playlist", "--no-simulate", "--print", "after_move:filepath"]
+    ff = ffmpeg_bin()
+    if ff and (shutil.which(ff) or Path(ff).exists()):
+        cmd += ["--ffmpeg-location", ff]
     if audio_only:
-        cmd += ["-x", "--audio-format", "mp3"]
+        # 不转码，直接取最佳音轨（m4a/webm 原样保留）；需要 wav/mp3 再用 `video audio` 抽
+        cmd += ["-f", "ba/b"]
     else:
         cmd += ["--merge-output-format", "mp4",
                 "-f", f"bv*[height<={quality}]+ba/b[height<={quality}]/b"]
     cmd += [url]
     stdout = run_cmd(cmd, timeout=1800, code=Codes.NETWORK, what="yt-dlp")
     files = [line.strip() for line in stdout.splitlines() if line.strip().startswith(str(out))]
-    result = {"ok": True, "outdir": str(out), "files": files}
+    result = {"ok": True, "outdir": str(out), "files": files, "source": "yt-dlp"}
     if files:
-        result.update(probe_file(files[-1]))
+        try:
+            result.update(probe_file(files[-1]))
+        except VcliError:
+            pass
     return result
 
 

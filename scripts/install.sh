@@ -67,6 +67,15 @@ fi
 if [ -x "$VENDOR/bin/yt-dlp" ]; then
   install -m 0755 "$VENDOR/bin/yt-dlp" "$BIN_DIR/yt-dlp"
   echo "yt-dlp: 使用 vendor 离线二进制"
+elif [ "$MODE" = "--container" ] && command -v pip >/dev/null 2>&1; then
+  pip install --quiet --no-input --no-cache-dir yt-dlp 2>/dev/null \
+    && echo "yt-dlp: pip 安装" || echo "yt-dlp: pip 安装失败（可稍后补装）"
+fi
+
+# ---------- bilic（B 站客户端，可选） ----------
+if [ -x "$VENDOR/bin/bilic-linux-x86_64" ]; then
+  install -m 0755 "$VENDOR/bin/bilic-linux-x86_64" "$BIN_DIR/bilic"
+  echo "bilic: 使用 vendor 离线二进制"
 fi
 
 if [ -f "$ROOT/bin/video" ]; then
