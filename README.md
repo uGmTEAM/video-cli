@@ -66,6 +66,8 @@ video gif media.mp4 --start 0 --end 3 --fps 12 --width 480 [--json]
 video download URL --out downloads/ --quality 1080 [--audio-only] [--json]
 video tts "要念的文字" --out voice.mp3 [--voice zh-CN-x] [--json]
 video asr voice.mp3 --out subs.srt [--language zh] [--json]
+video analyze bgm.mp3 [--scenes 12] [--min-gap 0.34] [--quantile 0.62] [--json]  # 精确 BPM/DP 拍点/重音/段落
+video audio clip.mp4 [--out bgm.wav] [--sr 44100] [--channels 2] [--json]       # 抽音轨（wav/mp3/m4a）
 video beat bgm.mp3 [--scenes 12] [--threshold-db -35] [--json]   # BPM / 起音点 / N 幕建议时长
 video select ./assets --count 8 --duration 30 --aspect 16:9 [--out scenes.json] [--json]
 video autocrop clip.mp4 --width 1080 --height 1920 [--json]      # 需 ultralytics
@@ -220,6 +222,18 @@ ASR：`VCLI_ASR_URL`，POST JSON
 响应 `{"srt": "..."}` 或 `{"segments": [{"start": 0.5, "end": 2.1, "text": "..."}]}`。
 
 鉴权：`VCLI_TTS_TOKEN` / `VCLI_ASR_TOKEN`（Bearer）。也可用 `--url` / `--token` 按次指定。
+
+## 音频分析 `video analyze`
+
+`video analyze <音频|视频>` 直接分析（不必先抽音轨），纯标准库 + ffmpeg，不需要 numpy：
+
+- `bpm`：自相关定速（70–190 可调，优先 90–160，含八度修正）
+- `beats`：Ellis 风格 DP 跟拍 —— `score(i)=onset(i)+max[score(i-τ)−λ(ln(τ/P))²]`，允许局部变速；给出为**声音实际发生的时间**（已补回 30ms 能量窗口的 ~20ms 提前量）
+- `accents`：起音曲线局部峰（强度 ≥ 分位阈值、间距 ≥ `--min-gap`，默认 0.34s）
+- `sections`：每 2s 电平块，找前后 6s 平均电平跳变 ≥1.2dB 的段落边界
+- `--scenes N`：按拍点把全曲切成 N 段建议时长（切点吸到拍上）→ `scene_durations`
+
+所有结果都可直接读进 `job.json`（`--json` 后取字段）。相机抖动、重音脉动可直接用 `hits: [[t, amp], ...]`（见上文 `pulse`）；`beats` 与 `accents` 用同一套 `onset` 计算，方便卡在同一击点上。
 
 ## 扩展（vcli/extensions，10 个模块）
 

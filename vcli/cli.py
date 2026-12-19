@@ -104,6 +104,20 @@ def build_parser() -> argparse.ArgumentParser:
     ac.add_argument("--width", type=int, default=1080)
     ac.add_argument("--height", type=int, default=1920)
 
+    an = add("analyze", "音频分析：BPM / DP 拍点 / 重音 / 段落结构（纯标准库 + ffmpeg）")
+    an.add_argument("path")
+    an.add_argument("--scenes", type=int, default=0, help="按拍点给出 N 段建议时长")
+    an.add_argument("--bpm-min", type=float, default=70.0)
+    an.add_argument("--bpm-max", type=float, default=190.0)
+    an.add_argument("--min-gap", type=float, default=0.34, help="重音最小间隔（秒）")
+    an.add_argument("--quantile", type=float, default=0.62, help="重音强度分位阈值 0-1")
+
+    au = add("audio", "从视频/音频抽音轨（wav/mp3/m4a）")
+    au.add_argument("path")
+    au.add_argument("--out")
+    au.add_argument("--sr", type=int, default=44100)
+    au.add_argument("--channels", type=int, default=2)
+
     add("extensions", "列出可选扩展模块与可用状态")
 
     demo = add("demo", "生成一条示例视频（无需素材）")
@@ -200,6 +214,18 @@ def dispatch(args) -> dict:
     if cmd == "extensions":
         from . import ext_cli
         return ext_cli.status()
+    if cmd == "analyze":
+        from . import audio_analysis as aa
+        res = aa.analyze(args.path, bpm_range=(args.bpm_min, args.bpm_max),
+                         min_gap=args.min_gap, quantile=args.quantile)
+        if args.scenes and args.scenes > 0:
+            res["scene_count"] = args.scenes
+            res["scene_durations"] = aa.scene_durations_from_beats(
+                res["beats"], args.scenes, res["duration"])
+        return res
+    if cmd == "audio":
+        from . import audio_analysis as aa
+        return aa.extract_audio(args.path, args.out, args.sr, args.channels)
     raise VcliError(Codes.BAD_INPUT, f"未知命令: {cmd}")
 
 
@@ -297,6 +323,12 @@ def _human(args, res: dict) -> None:
         for name, info in res["extensions"].items():
             mark = "✓" if info.get("ready") else "✗"
             print(f"  {mark} {name:24s} [{info.get('kind')}] {info.get('desc')}")
+        return
+    if cmd == "analyze":
+        print(f"时长 {res['duration']}s  BPM {res['bpm']}  拍点 {res['beat_count']}  "
+              f"重音 {len(res['accents'])}  段落 {len(res['sections'])}")
+        if res.get("scene_durations"):
+            print("场景建议时长: " + ", ".join(f"{d:.2f}" for d in res["scene_durations"]))
         return
     for key in ("output", "outdir"):
         if res.get(key):
