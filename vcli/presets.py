@@ -41,7 +41,8 @@ TRANSITIONS = [
 
 FIT_MODES = ["cover", "contain", "blur"]
 KENBURNS_MODES = ["none", "in", "out", "left", "right", "up", "down"]
-ANIMS = ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter"]
+ANIMS = ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter",
+         "char_fade"]
 
 
 def resolve_size(video_cfg: dict) -> tuple[int, int]:

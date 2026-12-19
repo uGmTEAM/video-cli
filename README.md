@@ -134,6 +134,8 @@ video schema
 | `kenburns` | `{"mode":"in|out|left|right|up|down","zoom":1.18}`，仅图片有效 |
 | `transition` | 与**上一场景**之间的转场：`{"type":"fade","duration":0.6}` |
 | `texts` | 文字数组，时间相对场景起点 |
+| `pulse` | 缩放脉动（跟随重音），见下文 |
+| `_timeline_skip` | 本幕不画顶栏时间轴（如黑场、纯色过渡） |
 | `audios` | 场景音频数组（配音），时间相对场景起点 |
 | `start_time` | 视频素材起始偏移（秒） |
 | `speed` / `reverse` / `rotate` | 变速 / 倒放 / 旋转 0/90/180/270 |
@@ -147,8 +149,43 @@ video schema
 ```
 
 - `pos`：`center` `top` `bottom` `top-left` `top-right` `bottom-left` `bottom-right` `center-left` `center-right`，或 `[x, y]`
-- `anim`：`none` `fade` `fade_up` `fade_down` `slide_left` `slide_right` `typewriter`
+- `anim`：`none` `fade` `fade_up` `fade_down` `slide_left` `slide_right` `typewriter` `char_fade`
+- `char_fade`（逐字快速淡入）：每个字独立 `\alpha` + `\t` 淡入；`char_gap`（相邻字开始淡入的间隔，毫秒，默认 45；设 `0` 则整行同时出现）、`char_fade_dur`（单字淡入时长，毫秒，默认 90）；`fade_out_at`（相对本条文字起点的淡出起点，秒，不设则不淡出）、`fade_out_dur`（毫秒，默认 300）。多行文本退回普通 fade。
 - 中文换行按显示宽度自动折行；`\n` 强制换行
+
+### 缩放脉动 `pulse`
+
+场景级字段，叠在 `kenburns` 基准上；每个重音一条指数回落曲线，落回基准缩放：
+
+```json
+"pulse": {"hits": [[0.5, 0.012], [1.3, 0.028], [2.1, 0.04]], "cap": 0.04, "decay": 3.2}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `hits` | `[[相对本幕秒数, 该下幅度], ...]`，逐下按强度给幅度（最多取 48 个） |
+| `times` | `[秒, ...]`，统一下调 `amp`（无 `hits` 时用） |
+| `amp` | 每下叠到 zoom 上的量，默认 0.04 |
+| `cap` | `hits` 多家叠加后的封顶值 |
+| `decay` | 指数回落速率，默认 3.5 |
+| `period` | 固定周期退路的拍长（秒），默认 0.4697 |
+
+`kenburns.zoom` 是静息缩放（例如 1.02），`pulse` 在它之上加；`mode` 为 `none` 但给了 `pulse` 时自动按 `in` + zoom≥1.02 处理。
+
+### 顶栏时间轴 `text_style.timeline`
+
+顶层 `text_style` 除了全局样式（font/size/color/outline/…）外，可开启一条随全片推进的进度时间轴：
+
+```json
+"text_style": {"timeline": {"x0": 230, "y": 58, "w": 1460, "height": 3,
+                            "label_size": 22, "track_color": "#8DA0B8",
+                            "progress_color": "#E9F0F9", "tick_color": "#FFFFFF"}}
+```
+
+- 底轨 + 进度条（`\fscx` 从本幕起点比例拉到终点比例）+ 移动播放头
+- 左侧年份标签取自本幕 `texts` 里第一个 4 位年份（或“未来”）
+- 场景设 `"_timeline_skip": true` 可跳过（黑场、纯色过渡用）
+- 进度依赖 `render.plan()` 注入的 `_start` / `_total`；单独调用 `scene_text_ass` 不会画时间轴
 
 ### 时间轴
 

@@ -9,6 +9,26 @@
     "project": {"type": "string", "default": "video"},
     "output": {"type": "string", "description": "成片路径，相对 job.json 所在目录"},
     "font_dir": {"type": "string", "description": "自定义字体目录（给 libass 用）"},
+    "text_style": {
+      "type": "object",
+      "description": "场景文字全局样式 + 顶栏时间轴配置",
+      "properties": {
+        "timeline": {
+          "type": "object",
+          "description": "顶栏进度时间轴（ASS 矢量绘制，进度随每幕推进）",
+          "properties": {
+            "x0": {"type": "number", "default": 210},
+            "y": {"type": "number", "default": 56},
+            "w": {"type": "number"},
+            "height": {"type": "number", "default": 3},
+            "label_size": {"type": "number", "default": 24},
+            "track_color": {"type": "string", "default": "#8DA0B8"},
+            "progress_color": {"type": "string", "default": "#E3ECF7"},
+            "tick_color": {"type": "string", "default": "#FFFFFF"}
+          }
+        }
+      }
+    },
     "video": {
       "type": "object",
       "properties": {
@@ -157,6 +177,23 @@
               }
             ]
           },
+          "pulse": {
+            "type": "object",
+            "description": "缩放脉动（跟随重音）：hits 逐个重音给幅度 / times 统一下调 / amp+period 固定周期",
+            "properties": {
+              "hits": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                "description": "[[相对本幕秒数, 该下幅度], ...]"
+              },
+              "times": {"type": "array", "items": {"type": "number"}, "description": "重音时间（相对本幕秒数），统一下调 amp"},
+              "amp": {"type": "number", "default": 0.04, "description": "每下叠到 zoom 上的量"},
+              "cap": {"type": "number", "description": "hits 多家叠加后的封顶值"},
+              "decay": {"type": "number", "default": 3.5, "description": "指数回落速率"},
+              "period": {"type": "number", "default": 0.4697, "description": "固定周期模式的拍长（秒）"}
+            }
+          },
+          "_timeline_skip": {"type": "boolean", "description": "本幕不画顶栏时间轴（黑场、纯色过渡）"},
           "texts": {
             "type": "array",
             "items": {
@@ -175,8 +212,12 @@
                         {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
                       ]
                     },
-                    "anim": {"enum": ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter"], "default": "fade"},
+                    "anim": {"enum": ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter", "char_fade"], "default": "fade"},
                     "anim_duration": {"type": "number", "default": 0.5},
+                    "char_gap": {"type": "number", "default": 45, "description": "char_fade 相邻字开始淡入的间隔（毫秒）；0 = 整行同时出现"},
+                    "char_fade_dur": {"type": "number", "default": 90, "description": "char_fade 单字淡入时长（毫秒）"},
+                    "fade_out_at": {"type": "number", "description": "char_fade 相对本条文字起点的淡出起点（秒）"},
+                    "fade_out_dur": {"type": "number", "default": 300, "description": "char_fade 淡出时长（毫秒）"},
                     "font": {"type": "string"},
                     "size": {"type": "number"},
                     "color": {"type": "string"},

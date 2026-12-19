@@ -74,6 +74,8 @@ def plan(job: dict) -> dict:
         total += durations[i] - trans[i]
     for i, scene in enumerate(scenes):
         scene["_dur"] = durations[i]
+        scene["_start"] = starts[i]
+        scene["_total"] = total
     if total <= 0.1:
         raise VcliError(Codes.BAD_INPUT, "成片总时长过短")
     return {"durations": durations, "trans": trans, "starts": starts,
@@ -352,8 +354,12 @@ def _image_chain(scene: dict, w: int, h: int, fps: int, frames: int, dur: float,
     kb = scene.get("kenburns") or {}
     mode = kb.get("mode") or "none"
     zoom = max(1.0, float(kb.get("zoom") or 1.15))
-    if mode == "none":
+    pulse = scene.get("pulse") or {}
+    if mode == "none" and not pulse:
         return _fit_chain("cover", w, h, fps)
+    if mode == "none":
+        # 只有脉动没有运镜时，给一个极小的底座推近，让 zoompan 有变化空间
+        mode, zoom = "in", max(1.02, zoom)
 
     big_w, big_h = w * 2, h * 2
     base = (f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -378,6 +384,33 @@ def _image_chain(scene: dict, w: int, h: int, fps: int, frames: int, dur: float,
     else:  # down
         z = f"{zoom:.4f}"
         pos = f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*on/{frames}'"
+    if pulse:
+        # 跟随重音：每个重音一条独立的指数回落曲线，叠加后被 cap 封顶
+        # pulse 字段：
+        #   hits:   [[相对本幕秒数, 该下幅度], ...]   按重音强度逐下给幅度
+        #   times:  [秒, ...]                        统一下调（无 hits 时用）
+        #   amp / period: 固定周期退路
+        amp = max(0.0, float(pulse.get("amp") or 0.04))
+        dec = max(0.5, float(pulse.get("decay") or 3.5))
+        hits = [(float(h[0]), float(h[1])) for h in (pulse.get("hits") or [])][:48]
+        times = [float(x) for x in (pulse.get("times") or [])][:48]
+        if hits:
+            tv = f"(on/{fps})"
+            cap = float(pulse.get("cap") or 0.04)
+            terms = " + ".join(
+                f"{a:.4f}*exp(-{dec:.2f}*max(0\\,{tv}-{t:.3f}))*gt({tv}\\,{t:.3f})"
+                for t, a in hits)
+            z = f"({z}) + min({cap:.4f}\\,({terms}))"
+        elif times:
+            tv = f"(on/{fps})"
+            terms = " + ".join(
+                f"{amp:.4f}*exp(-{dec:.2f}*max(0\\,{tv}-{t:.3f}))*gt({tv}\\,{t:.3f})"
+                for t in times)
+            z = f"({z}) + ({terms})"
+        else:
+            per = max(2.0, float(pulse.get("period") or 0.4697) * fps)
+            z = (f"({z})+{amp:.4f}*exp(-{dec:.2f}*mod(on,{per:.4f})/{per:.4f})")
+        pos = center
     return (f"{base},zoompan=z='{z}':{pos}:d={frames}:s={w}x{h}:fps={fps},"
             f"setsar=1,fps={fps},format=yuv420p")
 
