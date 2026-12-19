@@ -268,6 +268,121 @@ def _flash(lines: list[str], scene: dict, width: int, height: int) -> None:
             f"m 0 0 l {width} 0 l {width} {height} l 0 {height}")
 
 
+# 圆画在包围盒 [0,200]² 内：配合 \an5\pos(cx,cy)，缩放时圆心固定在 pos（实测 libass 行为）
+_CIRCLE = ("m 200 100 b 200 155.23 155.23 200 100 200 b 44.77 200 0 155.23 0 100 "
+           "b 0 44.77 44.77 0 100 0 b 155.23 0 200 44.77 200 100")
+
+
+def _ripple(lines: list[str], scene: dict, width: int, height: int) -> None:
+    """多层扩散圆：从坐标点持续生成向外扩散、逐渐变淡的圆/圆环（ASS 矢量绘制）。
+
+    scene.ripple = {
+      "x": 960, "y": 540, "origins": [[x,y], ...],
+      "interval": 0.8,            # 固定间隔（秒）；每个 origin 都生成
+      "times": [1.0, ...],        # 手动时间点（按顺序轮换 origin）
+      "hits": [[t, strength], ...],  # 重音驱动（没给时回落到 scene.pulse 的 hits/times）
+      "start_radius": 10, "max_radius": 360,
+      "life": 1.5, "opacity": 0.7, "color": "#FFFFFF",
+      "width": 3, "fill": false, "glow": 4,
+      "layers": 1, "layer_gap": 0.15,
+      "ease": "linear|in|out|in_out"   # 半径扩张速度（ASS \\t 的 accel）
+    }
+    """
+    rp = scene.get("ripple")
+    if not rp:
+        return
+    dur = float(scene.get("duration") or 0)
+    if dur <= 0:
+        return
+    x0 = float(rp.get("x", width / 2))
+    y0 = float(rp.get("y", height / 2))
+    origins = [[float(o[0]), float(o[1])] for o in (rp.get("origins") or []) if len(o) >= 2]
+    if not origins:
+        origins = [[x0, y0]]
+
+    hits = rp.get("hits")
+    times = rp.get("times")
+    interval = rp.get("interval")
+    if hits is None and not times and interval is None:
+        pulse = scene.get("pulse") or {}
+        if pulse.get("hits"):
+            cap = float(pulse.get("cap") or 1.0) or 1.0
+            hits = [[h[0], float(h[1]) / cap] for h in pulse["hits"]]
+        elif pulse.get("times"):
+            times = pulse["times"]
+
+    events: list[tuple[float, float, float, float]] = []
+    if hits:
+        for i, h in enumerate(hits[:600]):
+            t = float(h[0])
+            s = float(h[1]) if len(h) > 1 else 1.0
+            if len(h) >= 4:
+                events.append((t, s, float(h[2]), float(h[3])))
+            else:
+                o = origins[i % len(origins)]
+                events.append((t, s, o[0], o[1]))
+    elif times:
+        for i, t in enumerate(times[:600]):
+            o = origins[i % len(origins)]
+            events.append((float(t), 1.0, o[0], o[1]))
+    else:
+        iv = float(interval if interval is not None else 0.8)
+        t = float(rp.get("offset", 0.0))
+        n_ev = 0
+        if iv > 0:
+            while t < dur and n_ev < 600:
+                for o in origins:
+                    events.append((t, 1.0, o[0], o[1]))
+                    n_ev += 1
+                t += iv
+
+    if not events:
+        return
+    start_r = max(1.0, float(rp.get("start_radius", 10)))
+    max_r = max(start_r, float(rp.get("max_radius", 360)))
+    life = max(0.1, float(rp.get("life", 1.5)))
+    opacity = max(0.0, min(1.0, float(rp.get("opacity", 0.7))))
+    color = _bgr(rp.get("color", "#FFFFFF"))
+    bw = max(0.0, float(rp.get("width", 3)))
+    fill = bool(rp.get("fill", False))
+    glow = rp.get("glow")
+    glow = float(glow) if glow not in (None, True) else (4.0 if glow else 0.0)
+    layers = max(1, int(rp.get("layers", 1)))
+    layer_gap = max(0.0, float(rp.get("layer_gap", 0.15)))
+    accel = {"linear": 1.0, "in": 1.6, "out": 0.6, "in_out": 1.0}.get(
+        str(rp.get("ease", "out") or "out").lower(), 0.6)
+
+    R0 = 100.0
+    for (t_ev, s, cx, cy) in events:
+        s = max(0.15, min(1.0, s))
+        for k in range(layers):
+            t0 = t_ev + k * layer_gap
+            t1 = min(dur, t0 + life)
+            if t1 <= t0 or t0 >= dur:
+                continue
+            ms = int(round((t1 - t0) * 1000))
+            rA = start_r
+            rB = max_r * (1.0 + 0.12 * k) * (0.72 + 0.28 * s)
+            f0 = max(1.0, rA / R0 * 100.0)
+            f1 = max(f0 + 1.0, rB / R0 * 100.0)
+            op_k = opacity * (1.0 - 0.25 * k) if k else opacity
+            a = int(round((1.0 - max(0.0, min(1.0, op_k * s))) * 255))
+            if fill:
+                anim = (f"\\an5\\pos({cx:.0f},{cy:.0f})\\p1\\c{color}\\bord0\\shad0"
+                        f"\\blur{glow:.1f}\\1a&H{a:02X}&\\3a&HFF&"
+                        f"\\fscx{f0:.1f}\\fscy{f0:.1f}"
+                        f"\\t(0,{ms},{accel:.2f},\\fscx{f1:.1f}\\fscy{f1:.1f})"
+                        f"\\t(0,{ms},1.0,\\1a&HFF&)")
+            else:
+                anim = (f"\\an5\\pos({cx:.0f},{cy:.0f})\\p1\\c{color}\\3c{color}\\1a&HFF&"
+                        f"\\3a&H{a:02X}&\\bord{bw:.1f}\\shad0\\blur{glow:.1f}"
+                        f"\\fscx{f0:.1f}\\fscy{f0:.1f}"
+                        f"\\t(0,{ms},{accel:.2f},\\fscx{f1:.1f}\\fscy{f1:.1f})"
+                        f"\\t(0,{ms},1.0,\\3a&HFF&)")
+            lines.append(f"Dialogue: 0,{ass_time(t0)},{ass_time(t1)},Default,,0,0,0,,"
+                         f"{{{anim}}}{_CIRCLE}")
+
+
 def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict) -> None:
     """为单个场景生成标题 ASS，时间相对场景起点。"""
     lines = [HEADER.format(
@@ -283,6 +398,7 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
     )]
     dur = float(scene.get("duration") or 0)
     _timeline(lines, scene, style, width, height)
+    _ripple(lines, scene, width, height)
     _flash(lines, scene, width, height)
     for item in scene.get("texts") or []:
         start = float(item.get("start") or 0)
@@ -312,6 +428,15 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
         if anim == "char_fade":
             _char_fade(lines, content, start, end, tags, x, y, an, item)
             continue
+        if anim in ("bounce", "rise") and "\n" not in content:
+            _char_stagger(lines, content, start, end, tags, x, y, an, item, anim)
+            continue
+        if anim == "karaoke":
+            _karaoke(lines, content, start, end, tags, x, y, an, item)
+            continue
+        if anim == "blur":
+            _blur_in(lines, content, start, end, tags, x, y, an, item)
+            continue
         move = ""
         if anim == "fade_up":
             move = f"\\move({x},{y + 48},{x},{y},0,{int(adur * 1000)})"
@@ -325,6 +450,93 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,"
                      f"{{{tags}\\an{an}\\pos({x},{y}){move}{fade}}}{_escape(content)}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _char_positions(content: str, size: float, x: int, y: int, an: int) -> list[tuple[int, int]]:
+    """单行文本逐字定位（按显示宽度估算步进）。返回每个字的锚点坐标。"""
+    cells = [_cells(ch) for ch in content]
+    total = sum(cells) * size
+    if an in (1, 4, 7):
+        cur = x
+    elif an in (2, 5, 8):
+        cur = x - total / 2.0
+    else:
+        cur = x - total
+    out: list[tuple[int, int]] = []
+    for c in cells:
+        cw = c * size
+        if an in (1, 4, 7):
+            px = cur
+        elif an in (3, 6, 9):
+            px = cur + cw
+        else:
+            px = cur + cw / 2.0
+        out.append((int(round(px)), int(round(y))))
+        cur += cw
+    return out
+
+
+def _char_stagger(lines: list[str], content: str, start: float, end: float,
+                  tags: str, x: int, y: int, an: int, item: dict, mode: str) -> None:
+    """逐字弹入 / 逐字上浮：每个字一条 Dialogue，按估算字宽排位。
+
+    bounce: char_gap(ms,默认40) char_anim_dur(ms,默认240) overshoot(默认1.18)
+    rise:   char_gap(ms,默认40) char_anim_dur(ms,默认320) rise_px(默认28)
+    """
+    size = float(item.get("size") or 60)
+    gap = 40.0 if item.get("char_gap") is None else max(0.0, float(item["char_gap"]))
+    adur = float(item.get("char_anim_dur") or (240 if mode == "bounce" else 320))
+    ad_ms = max(1, int(round(adur)))
+    pos = _char_positions(content, size, x, y, an)
+    for i, ch in enumerate(list(content)):
+        if ch in (" ", "\u3000"):
+            continue
+        t0 = start + i * gap / 1000.0
+        if t0 >= end:
+            break
+        px, py = pos[i]
+        if mode == "bounce":
+            ov = float(item.get("overshoot") or 1.18)
+            body = (f"{{{tags}\\an{an}\\pos({px},{py})\\alpha&HFF&"
+                    f"\\fscx40\\fscy40\\t(0,{ad_ms},\\alpha&H00&\\fscx{ov * 100:.0f}\\fscy{ov * 100:.0f})"
+                    f"\\t({ad_ms},{ad_ms + 140},\\fscx100\\fscy100)}}")
+        else:  # rise
+            rpx = int(item.get("rise_px") or 28)
+            body = (f"{{{tags}\\an{an}\\move({px},{py + rpx},{px},{py},0,{ad_ms})"
+                    f"\\alpha&HFF&\\t(0,{int(ad_ms * 0.7):d},\\alpha&H00&)}}")
+        lines.append(f"Dialogue: 0,{ass_time(t0)},{ass_time(end)},Default,,0,0,0,,"
+                     f"{body}{_escape(ch)}")
+
+
+def _karaoke(lines: list[str], content: str, start: float, end: float,
+             tags: str, x: int, y: int, an: int, item: dict) -> None:
+    """卡拉OK 逐字变色：\\kf 逐字扫过，\\2c 未唱色，\\1c 已唱色（本字 color）。"""
+    n = len(content)
+    if n <= 0:
+        return
+    kdur = float(item.get("karaoke_dur") or (end - start))
+    kdur = max(0.01, min(kdur, end - start))
+    total_cs = int(round(kdur * 100))
+    base = total_cs // n
+    rem = total_cs - base * n
+    from_c = item.get("karaoke_from") or "#5A6577"
+    parts = []
+    for i, ch in enumerate(content):
+        cs = base + (1 if i < rem else 0)
+        parts.append(f"{{\\kf{cs}}}{_escape(ch)}")
+    lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,"
+                 f"{{{tags}\\an{an}\\pos({x},{y})\\2c{hex_to_ass(from_c)}&}}{''.join(parts)}")
+
+
+def _blur_in(lines: list[str], content: str, start: float, end: float,
+             tags: str, x: int, y: int, an: int, item: dict) -> None:
+    """整行从模糊到清晰：\\blur + \\t 过渡（blur_radius 默认 14，anim_duration 默认 0.5s）。"""
+    r = float(item.get("blur_radius") or 14)
+    adur = float(item.get("anim_duration") or 0.5)
+    ad_ms = max(1, int(round(adur * 1000)))
+    lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,"
+                 f"{{{tags}\\an{an}\\pos({x},{y})\\blur{r:.0f}\\fad(150,0)"
+                 f"\\t(0,{ad_ms},\\blur0)}}{_escape(content)}")
 
 
 def _typewriter(lines: list[str], content: str, start: float, end: float,

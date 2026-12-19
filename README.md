@@ -228,6 +228,57 @@ ASR：`VCLI_ASR_URL`，POST JSON
 
 鉴权：`VCLI_TTS_TOKEN` / `VCLI_ASR_TOKEN`（Bearer）。也可用 `--url` / `--token` 按次指定。
 
+## 动画：关键帧 / 表达式 / 节拍特效 / 文字 / 扩散圆
+
+### 关键帧（场景级）
+
+```json
+"keyframes": [
+  {"t": 0.0, "zoom": 1.0, "x": 0.5, "y": 0.5, "rotate": 0, "opacity": 0, "ease": "in_out"},
+  {"t": 2.0, "zoom": 1.25, "x": 0.35, "y": 0.45, "rotate": 3}
+]
+```
+
+- 属性：`zoom`、`x`/`y`（0..1 取景窗口位置，0.5 居中）、`rotate`（度）、`opacity`（0..1）
+- `t` 秒（相对本幕起点）；省略 `t` 的按出现顺序均分；缺首尾自动补首尾值；缺属性沿用前值
+- `ease`：`linear` `in` `out` `in_out`；`expo_*`；`back_*`；`bounce_*`（`*` = in/out/in_out）
+- 缩放中心：`zoom_center: [cx, cy]`（0..1）→ 作为 x/y 缺省
+- 表达式模式：`zoom_expr` / `x_expr` / `y_expr` / `rotate_expr`（字符串，`t` 秒、`on` 帧）
+- `opacity` 目前实现为淡黑（0→1 / 1→0 两段 fade），满屏素材等价于透明度
+
+### 节拍特效 `beat_fx`（hits/times 缺省回落到本幕 `pulse` 的）
+
+```json
+"beat_fx": {"breathe": {"amp": 0.01, "period": 3},
+            "shake": {"amp": 8, "decay": 10, "freq": 22},
+            "glitch": {"amp": 22, "dur": 0.07},
+            "flash": {"color": "#FFFFFF", "opacity": 0.35, "dur": 0.12}}
+```
+
+- `breathe` 低频正弦缩放；`shake` 重音抖动（x/y 位移）；`glitch` 硬跳位错；`flash` ASS 白幕淡出
+- 每个特效都可自带 `hits: [[t, 0..1], ...]` 或 `times: [t, ...]`
+
+### 文字动画（`texts[].anim` 新增）
+
+`bounce`（逐字弹入，`char_gap`/`char_anim_dur`/`overshoot`）、`rise`（逐字上浮，`rise_px`）、
+`karaoke`（逐字变色，`karaoke_from` 未唱色、`karaoke_dur` 扫过时长）、`blur`（整行模糊入场，`blur_radius`）。
+`bounce`/`rise` 用估算字宽逐字定位，多行文本回退普通淡入。
+
+### 扩散圆 `ripple`
+
+从坐标点持续生成向外扩散、逐渐变淡的圆环/实心圆（ASS 矢量绘制，`\p1` + `\fscx/\fscy` 缩放 + `\3a/\1a` 渐隐）：
+
+```json
+"ripple": {"x": 960, "y": 540, "origins": [[960, 540], [400, 300]],
+           "interval": 0.8, "layers": 2, "layer_gap": 0.15,
+           "start_radius": 10, "max_radius": 360, "life": 1.5, "opacity": 0.7,
+           "color": "#FFFFFF", "width": 3, "fill": false, "glow": 4, "ease": "out"}
+```
+
+- 触发：`interval`（每个 origin 都生成）/ `times` / `hits`（按顺序轮换 origin）/ 都缺省用 `pulse` 的 hits/times
+- `layers` 同心多层（各层延迟 `layer_gap`），`fill` 实心圆，`glow` 柔化光晕，`ease` = ASS `\t` accel（in/out/linear）
+- 注意：ASS 叠加是普通 alpha 合成（没有屏幕混合）；白色圆环在暗背景上观感接近 screen
+
 ## 录屏 / 录音 `video record`
 
 Windows 上走 **gdigrab（画面）+ dshow（声音）**，需要**带这些采集设备的本机 ffmpeg**（默认容器里没有桌面，录不了屏；`VCLI_FFMPEG` 可指向本机 ffmpeg.exe，`VCLI_FFPROBE` 同理）。

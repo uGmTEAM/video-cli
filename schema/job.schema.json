@@ -195,6 +195,32 @@
             }
           },
           "_timeline_skip": {"type": "boolean", "description": "本幕不画顶栏时间轴（黑场、纯色过渡）"},
+          "keyframes": {
+            "type": "array",
+            "description": "场景级关键帧：t(秒,可省略均分) zoom x y(0..1 取景窗口位置) rotate opacity ease",
+            "items": {"type": "object"}
+          },
+          "zoom_expr": {"type": "string", "description": "缩放表达式（t 秒 / on 帧）"},
+          "x_expr": {"type": "string", "description": "水平取景位置表达式 0..1（t / on）"},
+          "y_expr": {"type": "string", "description": "垂直取景位置表达式 0..1（t / on）"},
+          "rotate_expr": {"type": "string", "description": "旋转角度表达式（度，t）"},
+          "zoom_center": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                           "description": "缩放中心 [cx,cy]，0..1，缺省 0.5,0.5"},
+          "beat_fx": {
+            "type": "object",
+            "description": "节拍特效：breathe / shake / glitch / flash（hits/times 缺省回落 pulse）",
+            "properties": {
+              "breathe": {"type": "object", "properties": {"amp": {"type": "number"}, "period": {"type": "number"}}},
+              "shake": {"type": "object"},
+              "glitch": {"type": "object"},
+              "flash": {"type": "object"}
+            }
+          },
+          "ripple": {
+            "type": "object",
+            "description": "多层扩散圆：origins / interval / times / hits / start_radius / max_radius / life / opacity / color / width / fill / glow / layers / layer_gap / ease",
+            "properties": {}
+          },
           "texts": {
             "type": "array",
             "items": {
@@ -215,12 +241,18 @@
                         {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
                       ]
                     },
-                    "anim": {"enum": ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter", "char_fade"], "default": "fade"},
+                    "anim": {"enum": ["none", "fade", "fade_up", "fade_down", "slide_left", "slide_right", "typewriter", "char_fade", "bounce", "rise", "karaoke", "blur"], "default": "fade"},
                     "anim_duration": {"type": "number", "default": 0.5},
                     "char_gap": {"type": "number", "default": 45, "description": "char_fade 相邻字开始淡入的间隔（毫秒）；0 = 整行同时出现"},
                     "char_fade_dur": {"type": "number", "default": 90, "description": "char_fade 单字淡入时长（毫秒）"},
                     "fade_out_at": {"type": "number", "description": "char_fade 相对本条文字起点的淡出起点（秒）"},
                     "fade_out_dur": {"type": "number", "default": 300, "description": "char_fade 淡出时长（毫秒）"},
+                    "char_anim_dur": {"type": "number", "description": "bounce/rise 单字动画时长（毫秒）"},
+                    "overshoot": {"type": "number", "default": 1.18, "description": "bounce 回弹过冲比例"},
+                    "rise_px": {"type": "number", "default": 28, "description": "rise 上浮像素"},
+                    "karaoke_dur": {"type": "number", "description": "karaoke 逐字变色扫过时长（秒，缺省=整条显示时长）"},
+                    "karaoke_from": {"type": "string", "default": "#5A6577", "description": "karaoke 未唱到的颜色"},
+                    "blur_radius": {"type": "number", "default": 14, "description": "blur 入场初始模糊半径"},
                     "font": {"type": "string"},
                     "size": {"type": "number"},
                     "color": {"type": "string"},
