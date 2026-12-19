@@ -226,6 +226,48 @@ def _char_fade(lines: list[str], content: str, start: float, end: float,
                  f"{{{tags}\\an{an}\\pos({x},{y})}}{''.join(body)}")
 
 
+def _flash(lines: list[str], scene: dict, width: int, height: int) -> None:
+    """节拍闪白：每个重音一条全屏白幕 Dialogue，起始半透明后淡出。
+
+    scene.beat_fx.flash = {"color": "#FFFFFF", "opacity": 0.35, "dur": 0.12,
+                           "hits": [[t, 0..1], ...] | "times": [t, ...]}
+    没给 hits/times 时回落到 scene.pulse 的 hits/times。
+    """
+    fx = scene.get("beat_fx") or {}
+    fl = fx.get("flash")
+    if not fl:
+        return
+    pulse = scene.get("pulse") or {}
+    hits = fl.get("hits") or pulse.get("hits") or []
+    times = fl.get("times") or pulse.get("times") or []
+    if hits:
+        if fl.get("hits"):
+            pts = [(float(h[0]), float(h[1])) for h in hits]
+        else:
+            cap = float(pulse.get("cap") or 1.0) or 1.0
+            pts = [(float(h[0]), float(h[1]) / cap) for h in hits]
+    else:
+        pts = [(float(t), 1.0) for t in times]
+    if not pts:
+        return
+    color = _bgr(fl.get("color", "#FFFFFF"))
+    op = max(0.0, min(1.0, float(fl.get("opacity") or 0.35)))
+    fdur = max(0.03, float(fl.get("dur") or 0.12))
+    a0 = int(round((1.0 - op) * 255))
+    scene_dur = float(scene.get("duration") or 0)
+    for t, s in pts[:48]:
+        t = float(t)
+        end = min(scene_dur, t + fdur)
+        if end <= t:
+            continue
+        a = max(0, min(255, int(round(a0 * max(0.2, min(1.0, s))))))
+        ms = int(round(fdur * 1000))
+        lines.append(
+            f"Dialogue: 0,{ass_time(t)},{ass_time(end)},Default,,0,0,0,,"
+            f"{{\\an7\\pos(0,0)\\p1\\c{color}\\alpha&H{a:02X}&\\t(0,{ms},\\alpha&HFF&)}}"
+            f"m 0 0 l {width} 0 l {width} {height} l 0 {height}")
+
+
 def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict) -> None:
     """为单个场景生成标题 ASS，时间相对场景起点。"""
     lines = [HEADER.format(
@@ -241,6 +283,7 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
     )]
     dur = float(scene.get("duration") or 0)
     _timeline(lines, scene, style, width, height)
+    _flash(lines, scene, width, height)
     for item in scene.get("texts") or []:
         start = float(item.get("start") or 0)
         end = item.get("end")

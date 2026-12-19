@@ -9,7 +9,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import ass
+from . import ass, motion
 from .errors import Codes, VcliError
 from .presets import resolve_size
 from .util import (emit, ensure_parent, filter_path, log, probe, run_ffmpeg)
@@ -355,64 +355,167 @@ def _image_chain(scene: dict, w: int, h: int, fps: int, frames: int, dur: float,
     mode = kb.get("mode") or "none"
     zoom = max(1.0, float(kb.get("zoom") or 1.15))
     pulse = scene.get("pulse") or {}
-    if mode == "none" and not pulse:
+    fx = scene.get("beat_fx") or {}
+    kfs = scene.get("keyframes") or []
+    expr_in = any(scene.get(k) for k in ("zoom_expr", "x_expr", "y_expr", "rotate_expr"))
+    if mode == "none" and not pulse and not kfs and not expr_in and not fx:
         return _fit_chain("cover", w, h, fps)
     if mode == "none":
-        # 只有脉动没有运镜时，给一个极小的底座推近，让 zoompan 有变化空间
+        # 只有脉动/关键帧/特效时，给一个极小的底座推近，让 zoompan 有变化空间
         mode, zoom = "in", max(1.02, zoom)
 
     big_w, big_h = w * 2, h * 2
     base = (f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={big_w}:{big_h},setsar=1")
     step = (zoom - 1.0) / max(1, frames)
-    center = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    cx = "x='iw/2-(iw/zoom/2)'"
+    cy = "y='ih/2-(ih/zoom/2)'"
+    x_ex = "iw/2-(iw/zoom/2)"
+    y_ex = "ih/2-(ih/zoom/2)"
     if mode == "in":
         z = f"min(1+{step:.7f}*on,{zoom:.4f})"
-        pos = center
     elif mode == "out":
         z = f"max({zoom:.4f}-{step:.7f}*on,1.0)"
-        pos = center
     elif mode == "left":
         z = f"{zoom:.4f}"
-        pos = f"x='(iw-iw/zoom)*(1-on/{frames})':y='ih/2-(ih/zoom/2)'"
+        x_ex = f"(iw-iw/zoom)*(1-on/{frames})"
     elif mode == "right":
         z = f"{zoom:.4f}"
-        pos = f"x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)'"
+        x_ex = f"(iw-iw/zoom)*on/{frames}"
     elif mode == "up":
         z = f"{zoom:.4f}"
-        pos = f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{frames})'"
+        y_ex = f"(ih-ih/zoom)*(1-on/{frames})"
     else:  # down
         z = f"{zoom:.4f}"
-        pos = f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*on/{frames}'"
+        y_ex = f"(ih-ih/zoom)*on/{frames}"
+
+    # 关键帧 / 表达式：覆盖 zoom、x、y（x/y 是取景窗口的 0..1 位置）
+    mo = motion.build(scene, dur, fps, zoom_default=zoom) if (kfs or expr_in) else {}
+    if mo.get("zoom"):
+        z = mo["zoom"]
+    if mo.get("x"):
+        x_ex = f"(iw-iw/zoom)*({mo['x']})"
+    if mo.get("y"):
+        y_ex = f"(ih-ih/zoom)*({mo['y']})"
+
     if pulse:
         # 跟随重音：每个重音一条独立的指数回落曲线，叠加后被 cap 封顶
-        # pulse 字段：
-        #   hits:   [[相对本幕秒数, 该下幅度], ...]   按重音强度逐下给幅度
-        #   times:  [秒, ...]                        统一下调（无 hits 时用）
-        #   amp / period: 固定周期退路
         amp = max(0.0, float(pulse.get("amp") or 0.04))
         dec = max(0.5, float(pulse.get("decay") or 3.5))
         hits = [(float(h[0]), float(h[1])) for h in (pulse.get("hits") or [])][:48]
         times = [float(x) for x in (pulse.get("times") or [])][:48]
+        tv = f"(on/{fps})"
         if hits:
-            tv = f"(on/{fps})"
             cap = float(pulse.get("cap") or 0.04)
             terms = " + ".join(
-                f"{a:.4f}*exp(-{dec:.2f}*max(0\\,{tv}-{t:.3f}))*gt({tv}\\,{t:.3f})"
+                f"{a:.4f}*exp(-{dec:.2f}*max(0,{tv}-{t:.3f}))*gt({tv},{t:.3f})"
                 for t, a in hits)
-            z = f"({z}) + min({cap:.4f}\\,({terms}))"
+            z = f"({z}) + min({cap:.4f},({terms}))"
         elif times:
-            tv = f"(on/{fps})"
             terms = " + ".join(
-                f"{amp:.4f}*exp(-{dec:.2f}*max(0\\,{tv}-{t:.3f}))*gt({tv}\\,{t:.3f})"
+                f"{amp:.4f}*exp(-{dec:.2f}*max(0,{tv}-{t:.3f}))*gt({tv},{t:.3f})"
                 for t in times)
             z = f"({z}) + ({terms})"
         else:
             per = max(2.0, float(pulse.get("period") or 0.4697) * fps)
             z = (f"({z})+{amp:.4f}*exp(-{dec:.2f}*mod(on,{per:.4f})/{per:.4f})")
-        pos = center
-    return (f"{base},zoompan=z='{z}':{pos}:d={frames}:s={w}x{h}:fps={fps},"
-            f"setsar=1,fps={fps},format=yuv420p")
+        if not mo and not fx:
+            x_ex, y_ex = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+
+    # 呼吸：低频正弦缩放（幅度很小，不抢戏）
+    bre = fx.get("breathe") if isinstance(fx, dict) else None
+    if bre:
+        bamp = max(0.0, float(bre.get("amp") or 0.008))
+        bper = max(0.2, float(bre.get("period") or 3.0))
+        tv = f"(on/{fps})"
+        z = f"({z}) + {bamp:.4f}*(1-cos(2*PI*{tv}/{bper:.3f}))/2"
+
+    def _esc(e: str) -> str:
+        return str(e).replace(",", "\\,")
+
+    z_s, x_s, y_s = _esc(z), _esc(x_ex), _esc(y_ex)
+    chain = (f"{base},zoompan=z='{z_s}':x='{x_s}':y='{y_s}':d={frames}:s={w}x{h}:fps={fps},"
+             f"setsar=1,fps={fps},format=yuv420p")
+
+    # ---------- 后处理：旋转 / 抖动 / 故障 ----------
+    post: list[str] = []
+
+    if mo.get("rotate") or scene.get("rotate_expr"):
+        rot_raw = mo.get("rotate") or scene.get("rotate_expr")
+        rot = _esc(rot_raw)
+        # 根据最大角度估算放大系数，避免旋转露黑角
+        max_ang = 0.0
+        if kfs:
+            try:
+                max_ang = max(abs(float(k.get("rotate") or 0.0)) for k in (mo.get("kfs") or []))
+            except Exception:
+                max_ang = 0.0
+        if max_ang <= 0:
+            max_ang = 8.0
+        k_sc = min(1.5, max(1.0, 1.0 / max(0.2, math.cos(math.radians(min(60.0, max_ang)))) * 1.02))
+        if k_sc > 1.001:
+            post.append(f"scale={int(round(w * k_sc))}:{int(round(h * k_sc))}:flags=lanczos")
+        post.append(f"rotate=a='({rot})*PI/180':ow='iw':oh='ih':c=black")
+        post.append(f"crop={w}:{h}")
+        post.append(f"scale={w}:{h}")
+
+    def _hits(eff: dict) -> list[tuple[float, float]]:
+        hs = eff.get("hits") or pulse.get("hits") or []
+        if hs:
+            cap = float(pulse.get("cap") or 1.0) or 1.0
+            if eff.get("hits"):
+                return [(float(h[0]), float(h[1])) for h in eff["hits"]][:48]
+            return [(float(h[0]), float(h[1]) / cap) for h in hs][:48]
+        ts = eff.get("times") or pulse.get("times") or []
+        return [(float(t), 1.0) for t in ts][:48]
+
+    shake = fx.get("shake") if isinstance(fx, dict) else None
+    glitch = fx.get("glitch") if isinstance(fx, dict) else None
+    if shake or glitch:
+        s_sc = max(1.0, min(1.2, 1.025 + (float((shake or {}).get("amp") or 8) * 2 + (float((glitch or {}).get("amp") or 20))) / max(1.0, w)))
+        sx_terms, sy_terms = [], []
+        if shake:
+            samp = float(shake.get("amp") or 8.0)
+            sdec = max(0.5, float(shake.get("decay") or 10.0))
+            sfreq = max(1.0, float(shake.get("freq") or 22.0))
+            for t, s in _hits(shake):
+                gt = f"gt(t\\,{t:.3f})"
+                dt = f"max(0\\,t-{t:.3f})"
+                sx_terms.append(f"{samp * s:.3f}*exp(-{sdec:.2f}*{dt})*sin({sfreq:.2f}*{dt})*{gt}")
+                sy_terms.append(f"{samp * s * 0.7:.3f}*exp(-{sdec:.2f}*{dt})*cos({sfreq:.2f}*{dt})*{gt}")
+        if glitch:
+            gamp = float(glitch.get("amp") or 22.0)
+            gdur = max(0.02, float(glitch.get("dur") or 0.07))
+            for i, (t, s) in enumerate(_hits(glitch)):
+                sign = 1 if i % 2 == 0 else -1
+                sx_terms.append(f"{sign * gamp * s:.3f}*gte(t\\,{t:.3f})*lt(t\\,{t + gdur:.3f})")
+        sx = " + ".join(sx_terms) if sx_terms else "0"
+        sy = " + ".join(sy_terms) if sy_terms else "0"
+        post.append(f"scale={int(round(w * s_sc))}:{int(round(h * s_sc))}:flags=lanczos")
+        post.append(f"crop={w}:{h}:x='(iw-{w})/2+({sx})':y='(ih-{h})/2+({sy})'")
+        chain += "," + ",".join(post)
+
+    # ---------- 透明度（仅 0→1 淡入 / 1→0 淡出 两段） ----------
+    kf_list = mo.get("kfs") or []
+    if kf_list:
+        prev = None
+        fade_ins: list[tuple[float, float]] = []
+        fade_outs: list[tuple[float, float]] = []
+        for k in kf_list:
+            cur = float(k.get("opacity", 1.0))
+            if prev is not None:
+                t0, o0 = prev
+                t1, o1 = float(k["t"]), cur
+                if o0 < o1 and abs(o1 - 1.0) < 1e-6:
+                    fade_ins.append((t0, max(1e-3, t1 - t0)))
+                if o0 > o1 and abs(o0 - 1.0) < 1e-6:
+                    fade_outs.append((t1, max(1e-3, t1 - t0)))
+            prev = (float(k["t"]), cur)
+        for st, d in fade_ins[:1]:
+            chain += f",fade=t=in:st={st:.3f}:d={d:.3f}"
+        for st, d in fade_outs[-1:]:
+            chain += f",fade=t=out:st={st:.3f}:d={d:.3f}"
+    return chain
 
 
 def _lavfi_source(scene: dict, w: int, h: int, fps: int, dur: float) -> str:
