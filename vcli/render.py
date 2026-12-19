@@ -90,6 +90,12 @@ def render(job: dict, *, out: str | None = None, workdir: str | None = None,
     out_path = Path(out).expanduser().resolve() if out else Path(job["output"])
     if not out_path.is_absolute():
         out_path = (Path.cwd() / out_path).resolve()
+    # 自动卡点：bars / snap 在内存里先算成各幕 duration（不写回 job 文件）
+    from . import beatsync
+    _sync = beatsync.materialize(job)
+    if _sync:
+        log(f"卡点: bpm={_sync.get('bpm')} beat={_sync.get('beat')}s "
+            f"adjusted={len(_sync.get('notes') or [])}", json_mode=json_mode)
     plan_data = plan(job)
     total = plan_data["total"]
     scenes = job["scenes"]

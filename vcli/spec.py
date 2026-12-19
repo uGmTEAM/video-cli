@@ -136,6 +136,9 @@ def normalize(raw: dict, base: Path) -> dict:
         texts = scene.get("texts") or []
         scene["texts"] = [_text(t, base, scene) for t in texts if isinstance(t, dict) or isinstance(t, str)]
 
+    job["_base"] = str(base)
+    if job["audio"].get("analysis_path"):
+        job["audio"]["analysis_path"] = str(_abs(base, job["audio"]["analysis_path"]))
     bgm = job["audio"].get("bgm")
     if isinstance(bgm, str):
         bgm = {"src": bgm}
@@ -257,8 +260,20 @@ def validate(job: dict) -> list[str]:
                 errs.append(f"{at}.src 不存在: {src}")
         if kind in ("image", "color", "gradient"):
             d = scene.get("duration")
-            if not isinstance(d, (int, float)) or d <= 0:
-                errs.append(f"{at}.duration 必填且大于 0")
+            has_bars_snap = scene.get("bars") is not None or bool(scene.get("snap"))
+            if (not isinstance(d, (int, float)) or d <= 0) and not has_bars_snap:
+                errs.append(f"{at}.duration 必填且大于 0（或用 bars / snap 自动算）")
+            if has_bars_snap:
+                a = job.get("audio") or {}
+                if not (a.get("analysis") or a.get("analysis_path") or a.get("bpm")
+                        or (isinstance(a.get("bgm"), dict) and a["bgm"].get("src"))):
+                    errs.append(f"{at}.bars/snap 需要 audio.bgm / audio.analysis / audio.analysis_path / audio.bpm 之一")
+        if scene.get("bars") is not None:
+            try:
+                if float(scene["bars"]) <= 0:
+                    errs.append(f"{at}.bars 必须大于 0")
+            except (TypeError, ValueError):
+                errs.append(f"{at}.bars 必须是数字")
         if kind == "gradient" and not scene.get("gradient"):
             errs.append(f"{at}.gradient 必填（如 {{\"from\":\"#000\",\"to\":\"#333\",\"angle\":90}}）")
         if scene.get("fit") not in FIT_MODES:

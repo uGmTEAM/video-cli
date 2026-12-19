@@ -69,6 +69,8 @@ video asr voice.mp3 --out subs.srt [--language zh] [--json]
 video analyze bgm.mp3 [--scenes 12] [--min-gap 0.34] [--quantile 0.62] [--json]  # 精确 BPM/DP 拍点/重音/段落
 video audio clip.mp4 [--out bgm.wav] [--sr 44100] [--channels 2] [--json]       # 抽音轨（wav/mp3/m4a）
 video beat bgm.mp3 [--scenes 12] [--threshold-db -35] [--json]   # BPM / 起音点 / N 幕建议时长
+video snap job.json [--out job2.json] [--recompute] [--json]      # bars/snap 卡点写回 job
+video plan bgm.mp3 --images ./pics --count 8 --out job.json [--bars 2] [--fx] [--no-pulse]  # 音频+图库→job
 video devices [--json]                                           # 列出采集设备并自动分类
 video record --mode screen --duration 10 --audio mic [--out rec.mp4] [--dry-run]
 video record --mode window --title "记事本" --duration 10 --audio none
@@ -278,6 +280,36 @@ ASR：`VCLI_ASR_URL`，POST JSON
 - 触发：`interval`（每个 origin 都生成）/ `times` / `hits`（按顺序轮换 origin）/ 都缺省用 `pulse` 的 hits/times
 - `layers` 同心多层（各层延迟 `layer_gap`），`fill` 实心圆，`glow` 柔化光晕，`ease` = ASS `\t` accel（in/out/linear）
 - 注意：ASS 叠加是普通 alpha 合成（没有屏幕混合）；白色圆环在暗背景上观感接近 screen
+
+## 自动卡点：`bars` / `snap`
+
+每幕可写 `bars`（小节数）或 `snap`（吸附拍点/重音/小节），渲染时自动算出 `duration`（**不写回 job**）；用 `video snap job.json` 或 `render --write-job` 可把结果写回。
+
+```json
+{"duration": 0, "bars": 2}                               // duration = 2 小节（beats_per_bar 默认 4）
+{"duration": 2.3, "snap": "beat", "snap_end": true}      // 起点吸到拍、终点也吸到拍
+{"duration": 2.3, "snap": {"start": "accent", "end": "bar"}}
+```
+
+- `snap`：`beat` / `accent` / `bar`；`snap_window` 吸附窗口（默认 0.12s，scene → audio）
+- `beats_per_bar`：小节拍数（默认 4，scene → audio）
+- 幕起点吸附通过调整**上一幕的 duration** 实现；场景按顺序排列
+- BPM/拍点来源（优先级）：`audio.analysis`（内嵌）→ `audio.analysis_path`（JSON 文件）→ `audio.bpm` + `audio.offset` → 对 `audio.bgm.src` 现场分析
+- 现场分析结果缓存在 job 目录 `.vcli-audio-cache.json`（key = 音频路径|大小|mtime）；`--recompute` 忽略缓存
+- 缺 `duration` 但写了 `bars`/`snap` 的场景通过校验（`video snap` 之后会带上具体 duration）
+
+### `video plan`：音频 + 图片库 → job.json
+
+```bash
+video plan bgm.wav --images ./pics --count 8 --out job.json
+video plan bgm.wav --images a.jpg b.jpg --bars 2 --fx --preset 1080p --out job.json
+```
+
+- 分幕：给 `--count` 时按拍点均分成 N 段（切点吸到拍上）；给 `--bars` 时每幕按小节数切
+- 图片：目录按文件名排序（或直接给文件列表）；不够时 `--allow-repeat` 循环，否则报错
+- 文字：默认从文件名提取（`001_1543_星空.jpg` → 年份 1543 + 标题 星空；无年份则整名做标题），`--no-auto-text` 关闭
+- 自动 `pulse`（每幕取本幕重音 → hits，`--no-pulse` 关）；`--fx` 再加 breathe + ripple
+- 音频分析结果内嵌到 `audio.analysis`，并作为 `audio.bgm`；`--duration` 可截取前 N 秒
 
 ## 录屏 / 录音 `video record`
 

@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true", help="只输出将要执行的命令，不渲染")
     r.add_argument("--keep-work", action="store_true", help="保留中间文件")
     r.add_argument("--resume", action="store_true", help="从 workdir/timeline.json 恢复，跳过已完成切片")
+    r.add_argument("--write-job", action="store_true", help="把 bars/snap 卡点后的 duration 写回 job.json")
 
     pr = add("probe", "读取媒体信息")
     pr.add_argument("path")
@@ -103,6 +104,26 @@ def build_parser() -> argparse.ArgumentParser:
     ac.add_argument("path")
     ac.add_argument("--width", type=int, default=1080)
     ac.add_argument("--height", type=int, default=1920)
+
+    sn = add("snap", "把 bars/snap 卡点结果写回 job.json")
+    sn.add_argument("job")
+    sn.add_argument("--out", help="输出到另一个文件（默认原地写回）")
+    sn.add_argument("--recompute", action="store_true", help="忽略分析缓存重新分析")
+
+    pl = add("plan", "音频 + 图片库 → 可渲染 job.json（按拍点分幕；可选自动 pulse/特效/文件名文字）")
+    pl.add_argument("audio")
+    pl.add_argument("--images", nargs="+", required=True, help="图片目录或文件列表（按文件名排序）")
+    pl.add_argument("--count", type=int, default=0)
+    pl.add_argument("--bars", type=float, default=None, help="每幕小节数")
+    pl.add_argument("--beats-per-bar", type=int, default=4)
+    pl.add_argument("--duration", type=float, default=None)
+    pl.add_argument("--fps", type=int, default=30)
+    pl.add_argument("--preset", default="1080p")
+    pl.add_argument("--out", required=True)
+    pl.add_argument("--no-pulse", action="store_true")
+    pl.add_argument("--fx", action="store_true")
+    pl.add_argument("--no-auto-text", action="store_true")
+    pl.add_argument("--allow-repeat", action="store_true")
 
     an = add("analyze", "音频分析：BPM / DP 拍点 / 重音 / 段落结构（纯标准库 + ffmpeg）")
     an.add_argument("path")
@@ -181,7 +202,10 @@ def main(argv: list[str] | None = None) -> int:
 def dispatch(args) -> dict:
     cmd = args.command
     if cmd == "render":
-        job, _ = spec.load_job(args.job)
+        job, job_path = spec.load_job(args.job)
+        if args.write_job:
+            from . import beatsync
+            beatsync.write_back(job_path)
         return render_video(job, out=args.out, workdir=args.workdir,
                             json_mode=args.json, dry_run=args.dry_run,
                             keep_work=args.keep_work, resume=args.resume)
@@ -240,6 +264,16 @@ def dispatch(args) -> dict:
             res["scene_durations"] = aa.scene_durations_from_beats(
                 res["beats"], args.scenes, res["duration"])
         return res
+    if cmd == "snap":
+        from . import beatsync
+        return beatsync.write_back(args.job, args.out, args.recompute)
+    if cmd == "plan":
+        from . import plan as planner
+        return planner.plan(args.audio, args.images, args.out, count=args.count, bars=args.bars,
+                            beats_per_bar=args.beats_per_bar, duration=args.duration,
+                            fps=args.fps, preset=args.preset, pulse=not args.no_pulse,
+                            fx=args.fx, auto_text=not args.no_auto_text,
+                            allow_repeat=args.allow_repeat)
     if cmd == "audio":
         from . import audio_analysis as aa
         return aa.extract_audio(args.path, args.out, args.sr, args.channels)
@@ -350,6 +384,15 @@ def _human(args, res: dict) -> None:
         for name, info in res["extensions"].items():
             mark = "✓" if info.get("ready") else "✗"
             print(f"  {mark} {name:24s} [{info.get('kind')}] {info.get('desc')}")
+        return
+    if cmd == "snap":
+        if res.get("changed"):
+            print(f"已写回: {res['job']}  bpm={res.get('bpm')}  调整 {len(res.get('notes') or [])} 处")
+        else:
+            print("没有 bars/snap，无需写回")
+        return
+    if cmd == "plan":
+        print(f"已生成: {res['output']}  {res['scenes']} 幕  {res['duration']}s  bpm={res['bpm']}")
         return
     if cmd == "analyze":
         print(f"时长 {res['duration']}s  BPM {res['bpm']}  拍点 {res['beat_count']}  "

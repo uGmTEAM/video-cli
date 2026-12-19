@@ -49,6 +49,12 @@
         "normalize": {"type": "boolean", "default": false, "description": "loudnorm 响度归一化"},
         "loudness": {"type": "number", "default": -16},
         "silent_track": {"type": "boolean", "default": true, "description": "无音频时补静音轨"},
+        "analysis": {"type": "object", "description": "内嵌音频分析 {bpm, beats, accents, sections, duration}"},
+        "analysis_path": {"type": "string", "description": "analyze 输出的 JSON 文件（相对 job 目录）"},
+        "bpm": {"type": "number", "description": "BPM（无 analysis 时配合 offset 使用）"},
+        "offset": {"type": "number", "default": 0, "description": "第一拍时间（秒）"},
+        "beats_per_bar": {"type": "integer", "default": 4, "description": "每小节拍数"},
+        "snap_window": {"type": "number", "default": 0.12, "description": "snap 吸附窗口（秒）"},
         "bgm": {
           "oneOf": [
             {"type": "string"},
@@ -195,6 +201,11 @@
             }
           },
           "_timeline_skip": {"type": "boolean", "description": "本幕不画顶栏时间轴（黑场、纯色过渡）"},
+          "bars": {"type": "number", "description": "本幕小节数（duration = bars × beats_per_bar × 60/bpm）"},
+          "beats_per_bar": {"type": "integer", "description": "本幕每小节拍数（覆盖 audio）"},
+          "snap": {"description": "起点吸附：beat/accent/bar 或 {start,end}"},
+          "snap_end": {"description": "终点吸附：true / beat / accent / bar"},
+          "snap_window": {"type": "number", "description": "吸附窗口（秒，覆盖 audio）"},
           "keyframes": {
             "type": "array",
             "description": "场景级关键帧：t(秒,可省略均分) zoom x y(0..1 取景窗口位置) rotate opacity ease",
