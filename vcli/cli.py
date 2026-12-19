@@ -87,6 +87,25 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--url")
     a.add_argument("--token")
 
+    b = add("beat", "检测音频 BPM / 节拍点，可选给 N 幕的建议时长（扩展 audio_beatmatch）")
+    b.add_argument("path")
+    b.add_argument("--scenes", type=int, default=0, help="给出 N 个场景的建议时长")
+    b.add_argument("--threshold-db", type=float, default=-35.0, help="起音检测 RMS 阈值")
+
+    se = add("select", "从目录自动挑选素材生成 scenes（扩展 scene_selector）")
+    se.add_argument("dirs", nargs="+")
+    se.add_argument("--count", type=int, default=5)
+    se.add_argument("--duration", type=float, default=None, help="总时长（秒），均分给各幕")
+    se.add_argument("--aspect", default=None, help="目标比例，如 16:9 / 9:16")
+    se.add_argument("--out", default=None, help="把 scenes 写成 JSON 文件")
+
+    ac = add("autocrop", "检测主体位置并输出 autocrop 滤镜串（扩展 autocrop，需 ultralytics）")
+    ac.add_argument("path")
+    ac.add_argument("--width", type=int, default=1080)
+    ac.add_argument("--height", type=int, default=1920)
+
+    add("extensions", "列出可选扩展模块与可用状态")
+
     demo = add("demo", "生成一条示例视频（无需素材）")
     demo.add_argument("--out", default="demo.mp4")
 
@@ -168,11 +187,36 @@ def dispatch(args) -> dict:
     if cmd == "doctor":
         return actions.doctor()
     if cmd == "schema":
-        path = Path(__file__).resolve().parent.parent / "schema" / "job.schema.json"
-        if not path.exists():
-            raise VcliError(Codes.MISSING_FILE, f"schema 文件缺失: {path}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_schema_path().read_text(encoding="utf-8"))
+    if cmd == "beat":
+        from . import ext_cli
+        return ext_cli.beat(args.path, args.scenes, args.threshold_db)
+    if cmd == "select":
+        from . import ext_cli
+        return ext_cli.select(args.dirs, args.count, args.duration, args.aspect, args.out)
+    if cmd == "autocrop":
+        from . import ext_cli
+        return ext_cli.autocrop(args.path, args.width, args.height)
+    if cmd == "extensions":
+        from . import ext_cli
+        return ext_cli.status()
     raise VcliError(Codes.BAD_INPUT, f"未知命令: {cmd}")
+
+
+def _schema_path() -> Path:
+    """在几种可能的安装布局里找 job.schema.json（源码树 / 发行包 / 容器）。"""
+    here = Path(__file__).resolve().parent
+    cands = [
+        here.parent / "schema" / "job.schema.json",
+        here / "schema" / "job.schema.json",
+        here.parent / "job.schema.json",
+        here.parent.parent / "schema" / "job.schema.json",
+        Path.cwd() / "schema" / "job.schema.json",
+    ]
+    for p in cands:
+        if p.exists():
+            return p
+    raise VcliError(Codes.MISSING_FILE, f"schema 文件缺失: {cands[0]}")
 
 
 def _fail(err: VcliError, json_mode: bool) -> int:
@@ -233,6 +277,26 @@ def _human(args, res: dict) -> None:
         return
     if cmd == "asr":
         print(f"已写入: {res['output']}")
+        return
+    if cmd == "beat":
+        print(f"BPM {res['bpm']}  时长 {res['duration']}s  起音 {res['beat_count']} 个")
+        if res.get("scene_durations"):
+            print("场景建议时长: " + ", ".join(f"{d:.2f}" for d in res["scene_durations"]))
+        return
+    if cmd == "select":
+        print(f"选中 {res['count']} 个素材")
+        for s in res["scenes"]:
+            print(f"  {s.get('src')}")
+        if res.get("output"):
+            print(f"已写入: {res['output']}")
+        return
+    if cmd == "autocrop":
+        print(res.get("filter") or "(空)")
+        return
+    if cmd == "extensions":
+        for name, info in res["extensions"].items():
+            mark = "✓" if info.get("ready") else "✗"
+            print(f"  {mark} {name:24s} [{info.get('kind')}] {info.get('desc')}")
         return
     for key in ("output", "outdir"):
         if res.get(key):

@@ -184,7 +184,7 @@ def render(job: dict, *, out: str | None = None, workdir: str | None = None,
                 group_cmds, _ = _build_group_cmds(clip_files, plan_data, types, wd, fps, scenes)
                 commands.extend({"phase": c["phase"], "cwd": str(wd), "cmd": c["cmd"]}
                                 for c in group_cmds)
-        has_overlay = bool(job.get("subtitles") or job.get("text_watermark"))
+        has_overlay = _overlay_expected(job)
         ass_file = wd / "overlay.ass"
         final_args, _ = _final_args(job, plan_data, wd / "vbase.mp4",
                                     ass_file if has_overlay else None, job.get("watermark"),
@@ -528,12 +528,23 @@ def _build_group_cmds(clips: list[Path], plan_data: dict, types: list[str],
     return cmds, files
 
 
+def _subs_burned(job: dict) -> bool:
+    """subtitles.burn 默认 true；显式 false 时不再烧进画面（可软封装，见 _final_args）。"""
+    subs = job.get("subtitles")
+    return bool(subs and subs.get("burn", True))
+
+
+def _overlay_expected(job: dict) -> bool:
+    return bool(job.get("text_watermark") or _subs_burned(job))
+
+
 def _build_overlay(job: dict, path: Path, w: int, h: int, total: float) -> bool:
     subs = job.get("subtitles")
+    burn = _subs_burned(job)
     srt_text = None
-    if subs and subs.get("src"):
+    if subs and burn and subs.get("src"):
         srt_text = ass.read_text(subs["src"])
-    if subs and subs.get("ass"):
+    if subs and burn and subs.get("ass"):
         # 直接使用已有 ASS 时，把它当字幕源复制，再追加文字水印
         existing = ass.read_text(subs["ass"])
         srt_text = _ass_to_cues(existing)
@@ -606,6 +617,15 @@ def _final_args(job: dict, plan_data: dict, vbase: Path, ass_file: Path | None,
                        f"colorchannelmixer=aa={float(wm.get('opacity', 0.85)):.3f}[wm]")
         filters.append(f"[{vlabel}][wm]overlay={xy}{enable}[vout]")
         vlabel = "vout"
+
+    # 软字幕：subtitles.burn=false 且容器支持时，作为字幕轨封装（mp4/mov → mov_text，mkv → srt）
+    soft_sub_idx = None
+    _subs = job.get("subtitles") or {}
+    if (_subs and _subs.get("burn", True) is False and _subs.get("src")
+            and _suffix in (".mp4", ".mov", ".mkv")):
+        inputs += ["-i", str(_subs["src"])]
+        soft_sub_idx = idx
+        idx += 1
 
     # 音频
     audio_filters: list[str] = []
@@ -721,21 +741,32 @@ def _final_args(job: dict, plan_data: dict, vbase: Path, ass_file: Path | None,
     args += ["-map", "0:v" if vlabel == "0:v" else f"[{vlabel}]"]
     if has_audio and amix_label:
         args += ["-map", f"[{amix_label}]"]
+    if soft_sub_idx is not None:
+        args += ["-map", f"{soft_sub_idx}:s"]
+        args += ["-c:s", "mov_text" if _suffix in (".mp4", ".mov") else "srt"]
 
-    # —— 按输出后缀自动选择编码器/容器 ——
-    args += ["-c:v", _fmt["video_encoder"]]
-    if _fmt.get("video_extra"):
-        args += _fmt["video_extra"](encoder, crf, encode_preset)
-    if _fmt.get("pix_fmt"):
-        args += ["-pix_fmt", _fmt["pix_fmt"]]
+    # —— 编码器 / 像素格式 / 码率：job.video 显式指定优先，未指定按输出格式默认 ——
+    vcfg = job.get("video") or {}
+    _has_vextra = _fmt.get("video_extra") is not None
+    venc = (vcfg.get("encoder") or _fmt["video_encoder"]) if _has_vextra else _fmt["video_encoder"]
+    args += ["-c:v", venc]
+    if _has_vextra:
+        args += _fmt["video_extra"](venc, crf, encode_preset)
+    _pf = vcfg.get("pix_fmt") or _fmt.get("pix_fmt")
+    if _pf:
+        args += ["-pix_fmt", str(_pf)]
     if _fmt.get("video_flags") is not None:
         args += _fmt["video_flags"]
-    else:
+    elif vcfg.get("faststart", True):
         args += ["-movflags", "+faststart"]
     if has_audio and amix_label and _supports_audio:
         args += ["-c:a", _fmt["audio_encoder"]]
-        if _fmt.get("audio_bitrate"):
-            args += ["-b:a", str(_fmt["audio_bitrate"])]
+        _ab = vcfg.get("audio_bitrate") or _fmt.get("audio_bitrate")
+        if _ab:
+            _ab = str(_ab)
+            if _ab.isdigit():
+                _ab = str(int(_ab))
+            args += ["-b:a", _ab]
     if _fmt.get("loop") is not None:
         args += ["-loop", str(_fmt["loop"])]
     args += ["-t", f"{total:.3f}", str(out_path)]
@@ -749,7 +780,16 @@ def _final_args(job: dict, plan_data: dict, vbase: Path, ass_file: Path | None,
 
 # 输出格式配置：后缀 → {video_encoder, pix_fmt, audio_encoder, audio_bitrate, video_extra, loop, video_flags}
 def _video_extra_264(enc: str, crf: int, preset: str) -> list[str]:
-    return ["-preset", preset, "-crf", str(crf)]
+    """按编码器给质量参数：x264/x265 用 preset+crf；vp9/av1 用 -b:v 0 + crf。"""
+    if enc in ("libx265",):
+        return ["-preset", preset, "-crf", str(crf)]
+    if enc in ("libvpx-vp9", "libvpx"):
+        return ["-b:v", "0", "-crf", str(crf), "-row-mt", "1"]
+    if enc in ("libaom-av1", "libsvtav1"):
+        return ["-b:v", "0", "-crf", str(crf)]
+    if enc == "libx264":
+        return ["-preset", preset, "-crf", str(crf)]
+    return ["-crf", str(crf)]
 
 
 OUTPUT_FORMATS = {

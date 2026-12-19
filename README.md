@@ -11,7 +11,7 @@
 | 类别 | 支持 |
 | --- | --- |
 | 素材 | 图片、视频、纯色、渐变 |
-| 动效 | Ken Burns（推近/拉远/左右上下平移）、淡入淡出、滑动、转场 30 种 |
+| 动效 | Ken Burns（推近/拉远/左右上下平移）、淡入淡出、滑动、转场 46 种 |
 | 文字 | 标题动画（fade / fade_up / slide / typewriter）、任意坐标、字体/字号/描边/透明度 |
 | 字幕 | SRT / ASS 烧录、自动折行、位置与样式配置 |
 | 音频 | BGM 循环、场景配音、音量(dB)、淡入淡出、闪避 ducking、loudnorm 归一化 |
@@ -66,6 +66,10 @@ video gif media.mp4 --start 0 --end 3 --fps 12 --width 480 [--json]
 video download URL --out downloads/ --quality 1080 [--audio-only] [--json]
 video tts "要念的文字" --out voice.mp3 [--voice zh-CN-x] [--json]
 video asr voice.mp3 --out subs.srt [--language zh] [--json]
+video beat bgm.mp3 [--scenes 12] [--threshold-db -35] [--json]   # BPM / 起音点 / N 幕建议时长
+video select ./assets --count 8 --duration 30 --aspect 16:9 [--out scenes.json] [--json]
+video autocrop clip.mp4 --width 1080 --height 1920 [--json]      # 需 ultralytics
+video extensions [--json]                                        # 10 个扩展模块及可用状态
 video demo --out demo.mp4 [--json]
 video init ./my-project [--json]
 video doctor [--json]
@@ -104,14 +108,16 @@ video schema
 | `project` | 项目名，缺省输出为 `out/<project>.mp4` |
 | `output` | 成片路径，相对 job.json 所在目录 |
 | `font_dir` | 自定义字体目录（传给 libass） |
-| `video` | `preset` / `size` / `fps` / `crf` / `encoder` / `encode_preset` / `audio_bitrate` |
+| `video` | `preset` / `size` / `fps` / `crf` / `encoder` / `encode_preset` / `pix_fmt` / `audio_bitrate` / `faststart` |
 | `audio` | `normalize`、`loudness`、`silent_track`、`bgm` |
-| `subtitles` | `src`(SRT) 或 `ass`、`style`、`font_dir` |
+| `subtitles` | `src`(SRT) 或 `ass`、`style`、`font_dir`、`burn`（默认 true；false 则不烧录，mp4/mov 软封装 `mov_text`、mkv 为 `srt`） |
 | `watermark` | 图片水印：`image`、`position`、`width`、`opacity`、`margin`、`start`、`end` |
 | `text_watermark` | 文字水印：`content`、`position`、`size`、`color`、`opacity` |
 | `scenes` | 场景数组，至少 1 个 |
 
 `preset` 可选：`1080p` `720p` `480p` `4k` `vertical_1080` `vertical_720` `vertical_480` `square_1080` `square_720`；或用 `size: "1920x1080"`。
+
+`video` 的编码字段现在全部生效：`encoder` / `pix_fmt` / `audio_bitrate` / `faststart` 未指定时按输出后缀取默认（mp4/mkv/mov: libx264 + yuv420p + aac 192k + `+faststart`；webm: libvpx-vp9 + libopus；gif/webp/apng 固定编码器），显式指定则覆盖。`encoder` 支持 `libx264` `libx265` `libvpx-vp9` `libaom-av1` `libsvtav1`（质量参数按编码器自动选 preset+crf 或 `-b:v 0`+crf）。
 
 `bgm` 可写字符串路径，或对象：
 
@@ -215,6 +221,22 @@ ASR：`VCLI_ASR_URL`，POST JSON
 
 鉴权：`VCLI_TTS_TOKEN` / `VCLI_ASR_TOKEN`（Bearer）。也可用 `--url` / `--token` 按次指定。
 
+## 扩展（vcli/extensions，10 个模块）
+
+`video extensions` 列出可用状态；纯算法模块已接到命令行，AI 模块按需 lazy import：
+
+| 模块 | 接入口 | 说明 |
+| --- | --- | --- |
+| `audio_beatmatch` | `video beat <音频> [--scenes N]` | BPM、起音点（ffmpeg astats 法，非 librosa），可选 N 幕建议时长 |
+| `scene_selector` | `video select <目录...>` | 按颜色/时长/多样性评分自动挑素材生成 scenes |
+| `autocrop` | `video autocrop <媒体>` | YOLOv8 主体检测 → crop 滤镜串（需 ultralytics + opencv） |
+| `speech_ai` | 库：`transcribe(audio)` | WhisperX 词级转写（需 whisperx） |
+| `chromium_subs` | 库：`render_karaoke_text_via_chromium` | headless Chromium 动画字幕（需 playwright） |
+| `wordtiming` / `temporal_math` / `spatial_math` / `ffmpeg_filter_builder` | 库 | 词级时间戳、帧/秒与时间线运算、几何布局、filter 字符串构造 |
+| `runtime` | 内部 | AI 运行时自动安装与 lazy import |
+
+`video beat` 用的是「每秒 RMS 过阈值」的粗略 onset，**不是**逐音符的节拍跟踪；需要精确 BPM/重音时用 `beat_dp` 那类方法或外部 librosa。`video select` / `video beat` / `video autocrop` 依赖 ffprobe/ffmpeg 或 ultralytics，缺依赖时返回 `E3001` 并带安装提示。
+
 ## AI 使用建议
 
 1. 先 `video doctor --json`，确认 `ffmpeg`、`libass`、字体可用
@@ -246,5 +268,5 @@ video-cli/
 
 - 场景内的视频音频默认不保留，只使用 `audios` / `bgm`
 - 倒放（`reverse`）会把整段读入内存，适合短片
-- 未启用硬件编码；容器内统一 libx264，保证可移植
+- 未启用硬件编码；默认 libx264（可用 `video.encoder` 覆盖，如 libx265 / libvpx-vp9）；中间片段切片仍固定 libx264，只有最终编码走所选编码器
 - 视频素材与输出分辨率不一致时按 `fit` 处理；高码率 4K 长片建议拆段渲染

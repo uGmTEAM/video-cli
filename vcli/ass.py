@@ -244,12 +244,20 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
     for item in scene.get("texts") or []:
         start = float(item.get("start") or 0)
         end = item.get("end")
-        end = dur if end is None else min(dur, float(end))
+        if end is None:
+            _d = item.get("duration")
+            end = min(dur, start + float(_d)) if _d is not None else dur
+        else:
+            end = min(dur, float(end))
         if end <= start:
             continue
         content = wrap_text(str(item.get("content") or ""), int(item.get("max_chars") or 22))
         inline = {k: item.get(k) for k in ("font", "size", "color", "outline", "outline_color",
                                            "bold", "italic", "line_spacing")}
+        # texts[].style 若为 dict，作为逐条样式覆盖（item 自身字段优先）
+        _st = item.get("style")
+        if isinstance(_st, dict):
+            inline = {**_st, **{k: v for k, v in inline.items() if v is not None}}
         opacity = float(item.get("opacity", 1.0))
         tags = _style_tags(style, inline, opacity)
         x, y, an = _anchor(item.get("pos"), width, height, int(item.get("margin", style.get("margin", 80))))

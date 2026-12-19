@@ -20,9 +20,9 @@ DEFAULTS = {
         "size": None,
         "fps": 30,
         "crf": 20,
-        "encoder": "libx264",
-        "pix_fmt": "yuv420p",
-        "audio_bitrate": "192k",
+        "encoder": None,        # 未指定 → 按输出后缀自动选（mp4/mkv/mov: libx264，webm: libvpx-vp9，gif…）
+        "pix_fmt": None,        # 同上，按格式默认；显式指定则覆盖
+        "audio_bitrate": None,  # 同上；可写 "192k" 或 192000
         "faststart": True,
     },
     "audio": {
@@ -210,7 +210,9 @@ def _text(item, base: Path, scene: dict) -> dict:
     if isinstance(item, str):
         item = {"content": item}
     t = {"content": str(item.get("content", "")), "start": 0.0, "end": None,
-         "style": "body", "pos": "center", "anim": "fade", "duration": 0.5, **item}
+         "pos": "center", "anim": "fade", **item}
+    # 兼容轻量写法：texts[].duration = 相对 start 的显示时长（未给 end 时生效）
+    # texts[].style 可以是 dict（逐条覆盖字号/颜色等），字符串仅作标签保留
     t["content"] = t["content"].replace("\\n", "\n")
     return t
 

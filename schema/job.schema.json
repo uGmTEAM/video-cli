@@ -36,10 +36,11 @@
         "size": {"type": "string", "pattern": "^\\d+x\\d+$", "description": "覆盖 preset，如 1920x1080"},
         "fps": {"type": "integer", "minimum": 1, "default": 30},
         "crf": {"type": "integer", "minimum": 0, "maximum": 51, "default": 20},
-        "encoder": {"type": "string", "default": "libx264"},
+        "encoder": {"type": ["string", "null"], "default": null, "description": "未指定按输出格式默认（mp4/mkv/mov: libx264，webm: libvpx-vp9）"},
         "encode_preset": {"type": "string", "default": "medium"},
-        "pix_fmt": {"type": "string", "default": "yuv420p"},
-        "audio_bitrate": {"type": "string", "default": "192k"}
+        "pix_fmt": {"type": ["string", "null"], "default": null, "description": "未指定按输出格式默认"},
+        "audio_bitrate": {"type": ["string", "number", "null"], "default": null, "description": "如 \"192k\" 或 192000"},
+        "faststart": {"type": "boolean", "default": true, "description": "为 true 时 mp4/mkv/mov 加 -movflags +faststart"}
       }
     },
     "audio": {
@@ -206,6 +207,8 @@
                     "content": {"type": "string", "description": "支持 \\n 换行"},
                     "start": {"type": "number", "default": 0},
                     "end": {"type": ["number", "null"]},
+                    "duration": {"type": "number", "description": "未给 end 时的显示时长（相对 start）"},
+                    "style": {"description": "逐条样式覆盖（对象，如 font/size/color/outline…）；字符串仅作标签"},
                     "pos": {
                       "oneOf": [
                         {"enum": ["center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "center-left", "center-right"]},
