@@ -2,7 +2,7 @@
 
 面向 AI 的 Linux 命令行视频制作工具。**不需要手写 ffmpeg 滤镜**：AI 只写一份 `job.json`，一条命令产出成片；所有命令支持 `--json`，返回结构化结果与错误码。
 
-- 运行形态：容器（推荐）或任意 Linux + Python 3.10+ + ffmpeg
+- 运行形态：容器（Docker，推荐）、任意 Linux，或 **Windows 原生**（不依赖 Docker，见下文「不依赖 Docker 运行」）
 - 依赖策略：`scripts/fetch_deps.sh` 把 ffmpeg 静态二进制、中文字体、yt-dlp 收进 `vendor/`，之后安装与容器构建不再下载大文件
 - 所有视频处理由 ffmpeg 完成，字幕/标题由 ASS(libass) 渲染，不依赖 Pillow/ImageMagick
 
@@ -18,6 +18,36 @@
 | 水印 | 图片水印（位置/宽度/透明度/时间段）、文字水印 |
 | 规格 | 1080p/720p/4K/竖屏/方屏、任意 `宽x高`、fps、CRF |
 | 工具 | probe、抽帧、封面（可带标题）、GIF、yt-dlp 下载、TTS/ASR 接口 |
+
+## 不依赖 Docker 运行（Windows 原生）
+
+video-cli 本身只是 Python + ffmpeg，不绑定 Docker。Windows 上原生跑只需两样东西：
+
+1. **一份带 libass 的完整 ffmpeg / ffprobe**。本仓库自带便携版：`vendor/ffmpeg-win64/bin/{ffmpeg,ffprobe}.exe`
+   （gyan.dev essentials build，含 libx264/libx265/aac、subtitles/zoompan/xfade/loudnorm/gradients、gdigrab/dshow）。
+   `util.ffmpeg_bin()` 会依次找：环境变量 `VCLI_FFMPEG` → 仓库内置 `vendor/ffmpeg-win64/bin/ffmpeg.exe` → PATH → `ffmpeg`；ffprobe 同理。
+   换机器/换位置时只要带上 `vendor/ffmpeg-win64` 整个目录（或设置 `VCLI_FFMPEG` / `VCLI_FFPROBE`）。
+2. **Python 3.10+**（CI 用 3.12；video-cli 无第三方 Python 依赖）。
+
+可选：中文字体用系统自带的「Microsoft YaHei」（Windows 上默认字体自动从 `Noto Sans CJK SC` 换成它，无需安装 Noto）；
+下载用 `yt-dlp`（`pip install yt-dlp` 或 `python -m yt_dlp` 均可）；B 站专用 bilic 只有 Linux 二进制，原生 Windows 走 yt-dlp。
+
+```powershell
+# 在仓库根目录（或任何目录，只要 PYTHONPATH 指到仓库根）
+cd G:\everyagent\video-cli
+.\bin\video.cmd doctor --json                 # 期望 ok: true，filters/encoders 全绿，fonts.count > 0
+.\bin\video.cmd render job.json --json         # 和容器里完全同一套代码 / 同一份 job
+.\bin\video.cmd analyze bgm.mp3 --json
+.\bin\video.cmd plan bgm.mp3 --images .\pics --count 8 --out job.json
+.\bin\video.cmd record --mode screen --duration 10 --audio mic --out rec.mp4   # 自带 ffmpeg 有 gdigrab + dshow
+# 或不用 wrapper： python -m vcli render job.json --json  （cwd = 仓库根，或先 set PYTHONPATH=G:\everyagent\video-cli）
+```
+
+说明：
+- `bin\video.cmd` 只是设置 `PYTHONPATH` 后调 `python -m vcli %*`；`bin/video`（bash）是 Linux/容器入口
+- `record`（录屏/录音）**本来就只能本机跑**（需要桌面 + dshow/gdigrab）；现在原生 ffmpeg 同样带这些设备，不用再借剪映/Trae 的 ffmpeg
+- 分析缓存 `.vcli-audio-cache.json` 会写在 job 所在目录（原生与容器共用同一逻辑）
+- Windows 下 job 里引用素材的路径建议用 `/`（或相对路径由 spec 统一解析）；容器里访问 Windows 路径需挂载卷，原生则不需要
 
 ## 快速开始（Docker）
 

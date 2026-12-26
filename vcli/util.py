@@ -18,12 +18,23 @@ VERBOSE = False
 _EMIT_LOCK = threading.Lock()
 
 
+def _local_tool(name: str) -> str | None:
+    """仓库内置的便携工具（不依赖 Docker / 系统安装）：vendor/ffmpeg-win64/bin、vendor/ffmpeg/bin。"""
+    root = Path(__file__).resolve().parent.parent
+    for rel in (f"vendor/ffmpeg-win64/bin/{name}.exe", f"vendor/ffmpeg/bin/{name}.exe",
+                f"vendor/ffmpeg/{name}.exe", f"vendor/bin/{name}.exe"):
+        p = root / rel
+        if p.exists():
+            return str(p)
+    return None
+
+
 def ffmpeg_bin() -> str:
-    return os.environ.get("VCLI_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+    return os.environ.get("VCLI_FFMPEG") or _local_tool("ffmpeg") or shutil.which("ffmpeg") or "ffmpeg"
 
 
 def ffprobe_bin() -> str:
-    return os.environ.get("VCLI_FFPROBE") or shutil.which("ffprobe") or "ffprobe"
+    return os.environ.get("VCLI_FFPROBE") or _local_tool("ffprobe") or shutil.which("ffprobe") or "ffprobe"
 
 
 def require_tools() -> None:
@@ -279,6 +290,9 @@ def font_families(extra_dirs: list[str] | None = None) -> list[str]:
     dirs = [Path(d) for d in (extra_dirs or [])]
     dirs += [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".fonts",
              Path("/data/fonts")]
+    if os.name == "nt":
+        windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or r"C:\Windows"
+        dirs.append(Path(windir) / "Fonts")
     if not names:
         for d in dirs:
             if not d.exists():

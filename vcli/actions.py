@@ -237,7 +237,8 @@ def doctor() -> dict:
                     "missing": []}
     import platform
     report["python"] = platform.python_version()
-    for name, exe in (("ffmpeg", ffmpeg_bin()), ("ffprobe", shutil.which("ffprobe") or "ffprobe")):
+    from .util import ffprobe_bin
+    for name, exe in (("ffmpeg", ffmpeg_bin()), ("ffprobe", ffprobe_bin())):
         if not (shutil.which(exe) or Path(exe).exists()):
             report["missing"].append(name)
             report["ok"] = False

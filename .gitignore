@@ -25,3 +25,6 @@ __pycache__/
 
 # Git
 .git/
+
+# 便携 ffmpeg（Windows 原生运行用，不入库）
+vendor/ffmpeg-win64/

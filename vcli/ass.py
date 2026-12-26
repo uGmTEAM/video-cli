@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from pathlib import Path
 
 from .errors import Codes, VcliError
 from .util import ass_time, hex_to_ass, srt_time_to_sec
+
+# 默认字体：Windows 原生跑（无 Docker / 无 Noto CJK）时用系统自带的微软雅黑
+_NOTO_FONTS = ("Noto Sans CJK SC", "Noto Sans SC", "Noto Serif CJK SC", "Noto Serif SC")
+_WIN_FONT = "Microsoft YaHei"
+
+
+def _font(name: str | None) -> str:
+    name = name or (_WIN_FONT if os.name == "nt" else "Noto Sans CJK SC")
+    if os.name == "nt" and name in _NOTO_FONTS:
+        return _WIN_FONT
+    return name
 
 HEADER = """[Script Info]
 ScriptType: v4.00+
@@ -58,7 +70,7 @@ def _style_tags(style: dict, inline: dict, opacity: float) -> str:
     s = {**style, **{k: v for k, v in inline.items() if v is not None}}
     tags = []
     if s.get("font"):
-        tags.append(f"\\fn{s['font']}")
+        tags.append(f"\\fn{_font(s['font'])}")
     if s.get("size"):
         tags.append(f"\\fs{int(round(float(s['size'])))}")
     if s.get("color"):
@@ -179,7 +191,7 @@ def _timeline(lines: list[str], scene: dict, style: dict, width: int, height: in
         lines.append(
             f"Dialogue: 0,{ass_time(0)},{ass_time(dur)},Default,,0,0,0,,"
             f"{{\\an6\\pos({x0 - 18},{y0 + 2})\\fs{tl.get('label_size', 24)}\\c{track_c}"
-            f"\\bord0\\shad0\\fn{style.get('font', 'Noto Sans CJK SC')}}}{_escape(label)}")
+            f"\\bord0\\shad0\\fn{_font(style.get('font'))}}}{_escape(label)}")
 
 
 def _char_fade(lines: list[str], content: str, start: float, end: float,
@@ -387,7 +399,7 @@ def scene_text_ass(path: Path, scene: dict, width: int, height: int, style: dict
     """为单个场景生成标题 ASS，时间相对场景起点。"""
     lines = [HEADER.format(
         w=width, h=height,
-        font=style.get("font", "Noto Sans CJK SC"), size=int(style.get("size", 64)),
+        font=_font(style.get("font")), size=int(style.get("size", 64)),
         primary=hex_to_ass(style.get("color", "#FFFFFF")),
         outline_color=hex_to_ass(style.get("outline_color", "#000000")),
         bold=-1 if style.get("bold", True) else 0,
@@ -580,7 +592,7 @@ def overlay_ass(path: Path, width: int, height: int, duration: float, *,
                 text_wm: dict | None = None, extra_cues: list[dict] | None = None) -> None:
     """生成最终成片用的 ASS：外挂字幕 + 文字水印。"""
     st = subtitle_style or {}
-    font = st.get("font") or "Noto Sans CJK SC"
+    font = _font(st.get("font"))
     size = int(st.get("size") or 46)
     lines = [HEADER.format(
         w=width, h=height, font=font, size=size,
