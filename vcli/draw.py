@@ -76,7 +76,9 @@ def _anchor(name) -> str:
 
 def _pos_for_anchor(anchor: str, x: float, y: float, w: float, h: float) -> tuple[float, float]:
     """已知图层宽高时，算它的左上角坐标，使 anchor 点落在 (x, y)。"""
-    ax = anchor.split("-")[-1] if anchor not in ("left", "right") else anchor
+    ax = anchor.split("-")[-1] if "-" in anchor else anchor
+    if ax not in ("left", "center", "right"):
+        ax = "center"          # 单独的 top / bottom 水平居中
     left = x - w * {"left": 0.0, "center": 0.5, "right": 1.0}[ax]
     if anchor in ("top-left", "top", "top-right"):
         top = y
@@ -274,7 +276,9 @@ def hex2ass(color: str) -> str:
 
 def _overlay_xy(anchor: str, x: float, y: float) -> tuple[str, str]:
     """overlay 滤镜里的 x/y 表达式（w/h 为贴图缩放/旋转后的尺寸）。"""
-    ax = anchor.split("-")[-1] if anchor not in ("left", "right") else anchor
+    ax = anchor.split("-")[-1] if "-" in anchor else anchor
+    if ax not in ("left", "center", "right"):
+        ax = "center"          # 单独的 top / bottom 水平居中
     xa = {"left": "0", "center": "w/2", "right": "w"}[ax]
     xs = _fmt(x) if xa == "0" else f"({_fmt(x)}-{xa})"
     if anchor in ("top-left", "top", "top-right"):
