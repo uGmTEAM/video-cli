@@ -101,6 +101,7 @@ video audio clip.mp4 [--out bgm.wav] [--sr 44100] [--channels 2] [--json]       
 video beat bgm.mp3 [--scenes 12] [--threshold-db -35] [--json]   # BPM / 起音点 / N 幕建议时长
 video snap job.json [--out job2.json] [--recompute] [--json]      # bars/snap 卡点写回 job
 video plan bgm.mp3 --images ./pics --count 8 --out job.json [--bars 2] [--fx] [--no-pulse]  # 音频+图库→job
+video draw spec.json [--out cover.png] [--width 1280] [--height 720] [--dry-run] [--example]  # 静态绘图（海报/封面/合成图）
 video devices [--json]                                           # 列出采集设备并自动分类
 video record --mode screen --duration 10 --audio mic [--out rec.mp4] [--dry-run]
 video record --mode window --title "记事本" --duration 10 --audio none
@@ -340,6 +341,85 @@ video plan bgm.wav --images a.jpg b.jpg --bars 2 --fx --preset 1080p --out job.j
 - 文字：默认从文件名提取（`001_1543_星空.jpg` → 年份 1543 + 标题 星空；无年份则整名做标题），`--no-auto-text` 关闭
 - 自动 `pulse`（每幕取本幕重音 → hits，`--no-pulse` 关）；`--fx` 再加 breathe + ripple
 - 音频分析结果内嵌到 `audio.analysis`，并作为 `audio.bgm`；`--duration` 可截取前 N 秒
+
+## 静态绘图 \`video draw\`（AI 海报 / 封面 / 合成图）
+
+和 video-cli 绑定的图片合成器：一份 JSON（draw spec）→ 一张任意尺寸的 PNG / JPG / WebP。文字与矢量形状走同一套 libass（描边/阴影/中文换行/字体回退和视频完全一致），贴图走 ffmpeg overlay。
+
+\`\`\`bash
+video draw spec.json                         # 输出 spec.output 或 draw.png
+video draw spec.json --out cover.jpg         # 按后缀决定 PNG/JPG/WebP
+video draw spec.json --out cover.png --width 1280 --height 720   # 临时改画布尺寸（图层坐标不缩放）
+video draw --example                         # 打印一份示例 spec
+video draw spec.json --dry-run --json        # 只看 ffmpeg 命令
+\`\`\`
+
+\`\`\`json
+{
+  "width": 1920, "height": 1080,
+  "background": {"type": "gradient", "from": "#0B1020", "to": "#1B2A4A", "angle": 135},
+  "layers": [
+    {"type": "image",  "src": "logo.png", "x": 1760, "y": 80, "width": 120, "anchor": "top-right"},
+    {"type": "rect",   "x": 120, "y": 742, "width": 520, "height": 4, "color": "#7FA8D8"},
+    {"type": "text",   "content": "仰望", "x": 118, "y": 712, "anchor": "bottom-left", "size": 220,
+                       "color": "#FFFFFF", "bold": true, "outline": 4, "shadow": 2}
+  ]
+}
+\`\`\`
+
+- **画布**：\`width\` / \`height\` 任意像素（\`--width/--height\` 可临时覆盖）；输出后缀 \`.png\` / \`.jpg\` / \`.webp\`
+- **背景** \`background\`：\`{"type":"color","color":"#..."}\`、\`{"type":"gradient","from","to","angle"}\`（0=左→右，90=上→下）、
+  \`{"type":"image","src","fit":"cover|contain|fill|none","blur":0,"brightness":0,"contrast":1,"saturation":1}\`（可加模糊/压暗/降饱和做海报底图）；也可直接写颜色字符串或图片路径
+- **定位**：\`x,y\` + \`anchor\`（图层哪个点落在 x,y 上：\`top-left\`(默认) \`top\` \`top-right\` \`left\` \`center\` \`right\` \`bottom-left\` \`bottom\` \`bottom-right\`）
+- **图层类型**
+  - \`text\`：\`content\`（\`\\n\` 换行）、\`size\`、\`color\`、\`bold\`(默认 true)、\`italic\`、\`font\`、\`outline\`、\`outline_color\`、\`shadow\`、\`max_chars\`（自动折行宽度，默认 22 中文）、\`letter_spacing\`(px)、\`rotate\`、\`opacity\`
+  - \`image\`（别名 \`sticker\`）：\`src\`、\`width\`/\`height\`（只给一个保持比例；都不给用原尺寸）、\`opacity\`、\`rotate\`、\`anchor\`；PNG 透明通道、GIF/WebP 首帧
+  - \`rect\`：\`width\`、\`height\`、\`radius\`(圆角)、\`color\`、\`opacity\`、\`stroke\`/\`stroke_color\`/\`stroke_opacity\`、\`rotate\`
+  - \`ellipse\`（别名 \`circle\`）：\`width\`/\`height\` 或 \`rx\`/\`ry\`，其余同 rect
+  - \`line\`：\`x1,y1,x2,y2\`（画布绝对坐标）、\`width\`(线宽)、\`color\`、\`opacity\`
+  - \`arrow\`：同 line，另加 \`head\`（箭头长度，默认 6×线宽）
+- **层级**：贴图（image）按数组顺序依次叠加；文字和矢量形状随后统一烧录，所以它们总在贴图之上；文字/形状之间按数组顺序（先写的在下）
+- 完整字段见 \`schema/draw.schema.json\`，或 \`video draw --example\` 直接拿模板
+- 说明：\`line/arrow\` 用画布绝对坐标；文字多行之间不支持自定义行距（沿用 libass 默认）；ASS 阶段用的是普通 alpha 叠加（没有 screen 之类的混合模式）
+
+## 静态绘图 `video draw`（AI 海报 / 封面 / 合成图）
+
+和 video-cli 绑定的图片合成器：一份 JSON（draw spec）→ 一张任意尺寸的 PNG / JPG / WebP。文字与矢量形状走同一套 libass（描边、阴影、中文换行、字体回退和视频完全一致），贴图走 ffmpeg overlay。
+
+```bash
+video draw spec.json                         # 输出 spec.output 或 draw.png
+video draw spec.json --out cover.jpg         # 按后缀决定 PNG/JPG/WebP
+video draw spec.json --out cover.png --width 1280 --height 720   # 临时改画布尺寸（图层坐标不缩放）
+video draw --example                         # 打印一份示例 spec
+video draw spec.json --dry-run --json        # 只看 ffmpeg 命令
+```
+
+```json
+{
+  "width": 1920, "height": 1080,
+  "background": {"type": "gradient", "from": "#0B1020", "to": "#1B2A4A", "angle": 135},
+  "layers": [
+    {"type": "image",  "src": "logo.png", "x": 1760, "y": 80, "width": 120, "anchor": "top-right"},
+    {"type": "rect",   "x": 120, "y": 742, "width": 520, "height": 4, "color": "#7FA8D8"},
+    {"type": "text",   "content": "仰望", "x": 118, "y": 712, "anchor": "bottom-left", "size": 220,
+                       "color": "#FFFFFF", "bold": true, "outline": 4, "shadow": 2}
+  ]
+}
+```
+
+- **画布**：`width` / `height` 任意像素（`--width/--height` 可临时覆盖）；输出后缀 `.png` / `.jpg` / `.webp`
+- **背景** `background`：`{"type":"color","color":"#..."}`、`{"type":"gradient","from","to","angle"}`（0=左→右，90=上→下）、`{"type":"image","src","fit":"cover|contain|fill|none","blur":0,"brightness":0,"contrast":1,"saturation":1}`（可加模糊/压暗/降饱和做海报底图）；也可直接写颜色字符串或图片路径
+- **定位**：`x,y` + `anchor`（图层哪个点落在 x,y 上：`top-left`(默认) `top` `top-right` `left` `center` `right` `bottom-left` `bottom` `bottom-right`）
+- **图层类型**
+  - `text`：`content`（`\n` 换行）、`size`、`color`、`bold`(默认 true)、`italic`、`font`、`outline`、`outline_color`、`shadow`、`max_chars`（自动折行宽度，默认 22 中文）、`letter_spacing`(px)、`rotate`、`opacity`
+  - `image`（别名 `sticker`）：`src`、`width`/`height`（只给一个保持比例；都不给用原尺寸）、`opacity`、`rotate`、`anchor`；PNG 透明通道、GIF/WebP 取首帧
+  - `rect`：`width`、`height`、`radius`(圆角)、`color`、`opacity`、`stroke`/`stroke_color`/`stroke_opacity`、`rotate`
+  - `ellipse`（别名 `circle`）：`width`/`height` 或 `rx`/`ry`，其余同 rect
+  - `line`：`x1,y1,x2,y2`（画布绝对坐标）、`width`(线宽)、`color`、`opacity`
+  - `arrow`：同 line，另加 `head`（箭头长度，默认 6×线宽）
+- **层级**：贴图（image）按数组顺序依次叠加；文字和矢量形状随后统一烧录，所以它们总在贴图之上；文字/形状之间按数组顺序（先写的在下）
+- 完整字段见 `schema/draw.schema.json`，或 `video draw --example` 直接拿模板
+- 说明：`line/arrow` 用画布绝对坐标；多行文字不支持自定义行距（沿用 libass 默认）；ASS 阶段用普通 alpha 叠加（没有 screen 之类混合模式）
 
 ## 录屏 / 录音 `video record`
 

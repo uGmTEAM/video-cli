@@ -158,6 +158,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("extensions", "列出可选扩展模块与可用状态")
 
+    dr = add("draw", "静态绘图：画布尺寸 + 背景 + 文字 / 贴图 / 矢量形状 → PNG / JPG / WebP")
+    dr.add_argument("spec", nargs="?", help="draw spec JSON 文件")
+    dr.add_argument("--out", help="输出文件（.png/.jpg/.webp；缺省用 spec.output 或 draw.png）")
+    dr.add_argument("--width", type=int, help="覆盖画布宽度")
+    dr.add_argument("--height", type=int, help="覆盖画布高度")
+    dr.add_argument("--example", action="store_true", help="打印示例 spec")
+    dr.add_argument("--dry-run", action="store_true", help="只打印 ffmpeg 命令，不生成")
+
     demo = add("demo", "生成一条示例视频（无需素材）")
     demo.add_argument("--out", default="demo.mp4")
 
@@ -255,6 +263,14 @@ def dispatch(args) -> dict:
     if cmd == "extensions":
         from . import ext_cli
         return ext_cli.status()
+    if cmd == "draw":
+        from . import draw as drawer
+        if args.example or not args.spec:
+            if not args.example and not args.spec:
+                raise VcliError(Codes.BAD_INPUT, "需要 draw spec 文件（或用 --example 查看示例）")
+            return drawer.example()
+        return drawer.draw_file(args.spec, out=args.out, width=args.width, height=args.height,
+                                dry_run=args.dry_run)
     if cmd == "analyze":
         from . import audio_analysis as aa
         res = aa.analyze(args.path, bpm_range=(args.bpm_min, args.bpm_max),
@@ -393,6 +409,16 @@ def _human(args, res: dict) -> None:
         return
     if cmd == "plan":
         print(f"已生成: {res['output']}  {res['scenes']} 幕  {res['duration']}s  bpm={res['bpm']}")
+        return
+    if cmd == "draw":
+        if res.get("example"):
+            print(json.dumps(res["spec"], ensure_ascii=False, indent=2))
+            return
+        if res.get("dry_run"):
+            print(shlex.join(res["cmd"]))
+            return
+        kb = res.get("size", 0) / 1024.0
+        print(f"已生成: {res['output']}  {res['width']}x{res['height']}  {kb:.0f}KB  {res['layers']} 图层")
         return
     if cmd == "analyze":
         print(f"时长 {res['duration']}s  BPM {res['bpm']}  拍点 {res['beat_count']}  "

@@ -1,0 +1,249 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "video-cli draw spec (静态绘图)",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "width": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16384,
+      "default": 1920,
+      "description": "画布宽（像素）"
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16384,
+      "default": 1080,
+      "description": "画布高（像素）"
+    },
+    "output": {
+      "type": "string",
+      "description": "输出文件（.png/.jpg/.webp），相对 spec 所在目录；默认 draw.png"
+    },
+    "font_dir": {
+      "type": "string",
+      "description": "额外字体目录（给 libass，可选）"
+    },
+    "font": {
+      "type": "string",
+      "description": "全局默认字体（缺省：Windows=Microsoft YaHei，其它=Noto Sans CJK SC）"
+    },
+    "background": {
+      "description": "背景：对象，或颜色 '#RRGGBB'，或图片路径字符串",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": [
+                "color",
+                "gradient",
+                "image"
+              ]
+            },
+            "color": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "angle": {
+              "type": "number",
+              "description": "渐变角度：0=左→右，90=上→下，135=左上→右下（默认135）"
+            },
+            "src": {
+              "type": "string",
+              "description": "image 类型的背景图路径（相对 spec 目录）"
+            },
+            "fit": {
+              "enum": [
+                "cover",
+                "contain",
+                "fill",
+                "none"
+              ],
+              "default": "cover"
+            },
+            "pad_color": {
+              "type": "string",
+              "description": "fit=contain 时的留边颜色"
+            },
+            "blur": {
+              "type": "number",
+              "description": "高斯模糊 sigma（像素）"
+            },
+            "brightness": {
+              "type": "number",
+              "description": "-1..1，默认 0"
+            },
+            "contrast": {
+              "type": "number",
+              "default": 1
+            },
+            "saturation": {
+              "type": "number",
+              "default": 1
+            }
+          }
+        }
+      ]
+    },
+    "layers": {
+      "type": "array",
+      "description": "图层数组，按数组顺序叠加（贴图先叠，文字/形状在 ASS 阶段统一渲染在其上）",
+      "items": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "text",
+              "image",
+              "sticker",
+              "rect",
+              "ellipse",
+              "circle",
+              "line",
+              "arrow"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "anchor": {
+            "enum": [
+              "top-left",
+              "top",
+              "top-right",
+              "left",
+              "center",
+              "right",
+              "bottom-left",
+              "bottom",
+              "bottom-right"
+            ],
+            "default": "top-left",
+            "description": "x,y 指的是图层的哪个点（文字=文本块外框；贴图/形状=外接框）"
+          },
+          "opacity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 1
+          },
+          "rotate": {
+            "type": "number",
+            "description": "旋转角度（度，顺时针为正）"
+          },
+          "content": {
+            "type": "string",
+            "description": "text：文字内容，支持 \\n 换行"
+          },
+          "size": {
+            "type": "number",
+            "default": 64,
+            "description": "text：字号（像素）"
+          },
+          "color": {
+            "type": "string",
+            "description": "text/shape：颜色 #RRGGBB"
+          },
+          "bold": {
+            "type": "boolean",
+            "default": true
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "outline": {
+            "type": "number",
+            "description": "text：描边宽；shape：描边宽"
+          },
+          "outline_color": {
+            "type": "string"
+          },
+          "shadow": {
+            "type": "number"
+          },
+          "max_chars": {
+            "type": "integer",
+            "default": 22,
+            "description": "text：自动折行宽度（按中文字符宽度计）"
+          },
+          "letter_spacing": {
+            "type": "number",
+            "default": 0,
+            "description": "text：字间距（像素）"
+          },
+          "font": {
+            "type": "string"
+          },
+          "src": {
+            "type": "string",
+            "description": "image：贴图路径（PNG 可带透明，GIF/WebP 取首帧）"
+          },
+          "width": {
+            "type": "number",
+            "description": "image/rect/ellipse：宽；image 只给宽或高时保持比例"
+          },
+          "height": {
+            "type": "number"
+          },
+          "radius": {
+            "type": "number",
+            "default": 0,
+            "description": "rect：圆角半径"
+          },
+          "rx": {
+            "type": "number"
+          },
+          "ry": {
+            "type": "number",
+            "description": "ellipse：半轴（等价 width/height 的一半）"
+          },
+          "stroke": {
+            "type": "number",
+            "default": 0
+          },
+          "stroke_color": {
+            "type": "string"
+          },
+          "stroke_opacity": {
+            "type": "number",
+            "default": 1
+          },
+          "x1": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x2": {
+            "type": "number"
+          },
+          "y2": {
+            "type": "number",
+            "description": "line/arrow 端点（画布绝对坐标，不受 anchor 影响）"
+          },
+          "head": {
+            "type": "number",
+            "description": "arrow：箭头长度（默认 6×线宽）"
+          }
+        }
+      }
+    }
+  }
+}
