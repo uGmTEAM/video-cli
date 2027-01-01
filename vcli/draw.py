@@ -317,8 +317,13 @@ def _build(spec: dict, base: Path, out: Path, width: int, height: int, wd: Path)
         dx, dy = math.cos(ang), math.sin(ang)
         L = abs(width * dx) + abs(height * dy)
         cx, cy = width / 2.0, height / 2.0
-        x0, y0 = cx - dx * L / 2.0, cy - dy * L / 2.0
-        x1, y1 = cx + dx * L / 2.0, cy + dy * L / 2.0
+        # gradients 滤镜要求坐标非负：把渐变线端点夹进画布范围
+        x0 = min(max(cx - dx * L / 2.0, 0.0), float(width))
+        y0 = min(max(cy - dy * L / 2.0, 0.0), float(height))
+        x1 = min(max(cx + dx * L / 2.0, 0.0), float(width))
+        y1 = min(max(cy + dy * L / 2.0, 0.0), float(height))
+        if abs(x1 - x0) < 0.5 and abs(y1 - y0) < 0.5:
+            x0, y0, x1, y1 = 0.0, 0.0, float(width), 0.0
         src = (f"gradients=s={width}x{height}:r=1:d=1:c0=0x{c0}:c1=0x{c1}"
                f":x0={x0:.1f}:y0={y0:.1f}:x1={x1:.1f}:y1={y1:.1f}")
         args += ["-f", "lavfi", "-i", src]

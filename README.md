@@ -420,6 +420,7 @@ video draw spec.json --dry-run --json        # 只看 ffmpeg 命令
 - **层级**：贴图（image）按数组顺序依次叠加；文字和矢量形状随后统一烧录，所以它们总在贴图之上；文字/形状之间按数组顺序（先写的在下）
 - 完整字段见 `schema/draw.schema.json`，或 `video draw --example` 直接拿模板
 - 说明：`line/arrow` 用画布绝对坐标；多行文字不支持自定义行距（沿用 libass 默认）；ASS 阶段用普通 alpha 叠加（没有 screen 之类混合模式）
+- 避坑：底图如果自带大量文字（截图、文档、终端画面），先 `blur` 调大（≥8）或 `brightness` 压暗（-0.4 以下），或在其上盖一层半透明 `rect` 蒙版，否则会和前景标题叠在一起显得乱
 
 ## 录屏 / 录音 `video record`
 
